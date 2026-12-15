@@ -67,7 +67,6 @@ jobs:
               exit 1
               ;;
           esac
-          echo "environment=$ENVIRONMENT" >> "$GITHUB_OUTPUT"
           echo "api_host=$API_HOST" >> "$GITHUB_OUTPUT"
           echo "Deploying templates to $ENVIRONMENT ($API_HOST)"
 
