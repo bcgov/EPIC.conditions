@@ -95,9 +95,12 @@ jobs:
             template_key=${template_key^^}
             echo "Updating ${template_key} from ${file_path}"
 
+            # Own assignment, so set -e stops the step if base64 fails
+            template_base64=$(base64 -w 0 "$file_path")
+
             # Body goes through stdin, not argv: one argument is capped at 128 KiB.
             # PATCH with the same content is idempotent, so retrying is safe.
-            response=$(printf '{"template_content":"%s","app":"%s"}' "$(base64 -w 0 "$file_path")" "$APP_NAME" |
+            response=$(printf '{"template_content":"%s","app":"%s"}' "$template_base64" "$APP_NAME" |
               curl -sS -w "\n%{http_code}" -X PATCH \
                 --connect-timeout 10 --max-time 60 --retry 3 \
                 "https://${API_HOST}/api/templates/${template_key}" \
