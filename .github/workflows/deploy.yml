@@ -41,3 +41,10 @@ jobs:
           oc rollout restart deployment/condition-api -n ${{ secrets.OPENSHIFT_REPOSITORY }}-${{ github.event.inputs.environment }}
           oc rollout restart deployment/condition-web -n ${{ secrets.OPENSHIFT_REPOSITORY }}-${{ github.event.inputs.environment }}
           oc rollout restart deployment/condition-cron -n ${{ secrets.OPENSHIFT_REPOSITORY }}-${{ github.event.inputs.environment }}
+
+  update_templates:
+    needs: deployment
+    uses: ./.github/workflows/deploy_templates.yml
+    with:
+      environment: ${{ github.event.inputs.environment }}
+    secrets: inherit
