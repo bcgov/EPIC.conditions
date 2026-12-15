@@ -11,10 +11,13 @@ import re
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 import condition_api
+from condition_api.services.docgen_service import TEMPLATE_KEY
 
 
 TEMPLATE_DIR = os.path.join(os.path.dirname(condition_api.__file__), "templates")
-TEMPLATE_NAME = "consolidated_conditions.html"
+# The deploy_templates workflow registers each file under its upper-cased name, so the
+# file must be named after the key the API renders.
+TEMPLATE_NAME = f"{TEMPLATE_KEY.lower()}.html"
 
 
 def _render(conditions):
