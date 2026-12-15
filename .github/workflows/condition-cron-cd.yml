@@ -12,6 +12,11 @@ on:
         description: "Environment (dev/test/prod)"
         required: true
         default: "dev"
+        type: choice
+        options:
+          - dev
+          - test
+          - prod
 
 defaults:
   run:
@@ -27,15 +32,14 @@ jobs:
 
     if: github.repository == 'bcgov/EPIC.conditions'
     environment:
-      name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}
+      name: ${{ inputs.environment || 'dev' }}
     env:
-      TAG_NAME: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}
+      TAG_NAME: ${{ inputs.environment || 'dev' }}
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
 
       - name: Login Openshift
-        shell: bash
         run: |
           oc login --server=${{ secrets.OPENSHIFT_LOGIN_REGISTRY }} --token=${{ secrets.OPENSHIFT_SA_TOKEN }}
 
@@ -57,6 +61,5 @@ jobs:
           docker push $IMAGE_ID:$TAG_NAME
 
       - name: Rollout
-        shell: bash
         run: |
-          oc rollout restart deployment/${{ env.APP_NAME }} -n ${{ secrets.OPENSHIFT_REPOSITORY }}-${{ env.TAG_NAME }}
+          oc rollout restart deployment/$APP_NAME -n "${{ secrets.OPENSHIFT_REPOSITORY }}-$TAG_NAME"

@@ -1,6 +1,5 @@
 name: CONDITION WEB CD
 
-
 on:
   push:
     branches:
@@ -13,6 +12,11 @@ on:
         description: "Environment (dev/test/prod)"
         required: true
         default: "dev"
+        type: choice
+        options:
+          - dev
+          - test
+          - prod
 
 defaults:
   run:
@@ -21,28 +25,29 @@ defaults:
 
 env:
   APP_NAME: "condition-web"
-  TAG_NAME: "${{ github.event.inputs.environment || 'dev' }}" # If the environment type is manually selected, use the input value; otherwise, use 'dev' as default
+  # Manual runs deploy to the chosen environment; pushes to main deploy to dev
+  TAG_NAME: ${{ inputs.environment || 'dev' }}
 
 jobs:
   web-cd:
     runs-on: ubuntu-22.04
 
     if: github.repository == 'bcgov/EPIC.conditions'
+    # Must follow TAG_NAME, so a test/prod run uses that environment's secrets and protection rules
     environment:
-      name: "dev"
+      name: ${{ inputs.environment || 'dev' }}
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
 
       - name: Login Openshift
-        shell: bash
         run: |
-          oc login --server=${{secrets.OPENSHIFT_LOGIN_REGISTRY}} --token=${{secrets.OPENSHIFT_SA_TOKEN}}
+          oc login --server=${{ secrets.OPENSHIFT_LOGIN_REGISTRY }} --token=${{ secrets.OPENSHIFT_SA_TOKEN }}
 
       - name: Login Docker
         run: |
-          echo "${{ secrets.OPENSHIFT_SA_TOKEN }}" | 
-          docker login ${{ secrets.OPENSHIFT_IMAGE_REGISTRY }} -u ${{ secrets.OPENSHIFT_SA_NAME}} --password-stdin
+          echo "${{ secrets.OPENSHIFT_SA_TOKEN }}" |
+          docker login ${{ secrets.OPENSHIFT_IMAGE_REGISTRY }} -u ${{ secrets.OPENSHIFT_SA_NAME }} --password-stdin
 
       - name: Build image
         run: |
@@ -50,13 +55,12 @@ jobs:
 
       - name: Push image
         run: |
-          IMAGE_ID=${{ secrets.OPENSHIFT_IMAGE_REGISTRY }}/"${{ secrets.OPENSHIFT_REPOSITORY}}-tools"/$APP_NAME
+          IMAGE_ID=${{ secrets.OPENSHIFT_IMAGE_REGISTRY }}/"${{ secrets.OPENSHIFT_REPOSITORY }}-tools"/$APP_NAME
           docker tag image $IMAGE_ID:latest
           docker push $IMAGE_ID:latest
           docker image tag $IMAGE_ID:latest $IMAGE_ID:$TAG_NAME
           docker push $IMAGE_ID:$TAG_NAME
 
       - name: Rollout
-        shell: bash
         run: |
-          oc rollout restart deployment/${{ env.APP_NAME }} -n ${{ secrets.OPENSHIFT_REPOSITORY }}-${{ env.TAG_NAME }}
+          oc rollout restart deployment/$APP_NAME -n "${{ secrets.OPENSHIFT_REPOSITORY }}-$TAG_NAME"
