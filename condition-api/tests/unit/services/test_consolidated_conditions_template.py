@@ -1,0 +1,119 @@
+"""Tests for the consolidated conditions PDF template.
+
+The template is rendered by the external DocGen service (Jinja2). These tests
+render the source copy locally so nesting regressions are caught before the
+template is re-registered in DocGen.
+"""
+
+import os
+import re
+
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+import condition_api
+
+
+TEMPLATE_DIR = os.path.join(os.path.dirname(condition_api.__file__), "templates")
+TEMPLATE_NAME = "consolidated_conditions.html"
+
+
+def _render(conditions):
+    env = Environment(
+        loader=FileSystemLoader(TEMPLATE_DIR),
+        autoescape=select_autoescape(["html"]),
+    )
+    return env.get_template(TEMPLATE_NAME).render(
+        project_name="Test Project",
+        generated_on="Tuesday, December 15, 2026",
+        total_conditions=len(conditions),
+        amendment_list="",
+        all_approved=True,
+        logo_url="",
+        conditions=conditions,
+    )
+
+
+def _sub(identifier, text, sort_order, children=None):
+    return {
+        "subcondition_identifier": identifier,
+        "subcondition_text": text,
+        "sort_order": sort_order,
+        "subconditions": children or [],
+    }
+
+
+def _condition(subconditions):
+    return {
+        "condition_number": 1,
+        "condition_name": "Nested Condition",
+        "condition_text": None,
+        "amendment_names": None,
+        "year_issued": 2024,
+        "source_document": "Certificate",
+        "subconditions": subconditions,
+    }
+
+
+def test_renders_subconditions_at_every_nesting_level():
+    """Requirements nested deeper than two levels all appear in the output."""
+    tree = [
+        _sub("1.1", "LEVEL-ONE", 1, [
+            _sub("a)", "LEVEL-TWO", 1, [
+                _sub("i.", "LEVEL-THREE", 1, [
+                    _sub("A.", "LEVEL-FOUR", 1, [
+                        _sub("I.", "LEVEL-FIVE", 1),
+                    ]),
+                ]),
+            ]),
+        ]),
+    ]
+
+    html = _render([_condition(tree)])
+
+    for text in ("LEVEL-ONE", "LEVEL-TWO", "LEVEL-THREE", "LEVEL-FOUR", "LEVEL-FIVE"):
+        assert text in html, f"{text} missing from rendered PDF HTML"
+    for identifier in ("i.", "A.", "I."):
+        assert f">{identifier}<" in html
+
+
+def test_renders_subconditions_in_sort_order_depth_first():
+    """Each level is sorted by sort_order and children follow their parent."""
+    tree = [
+        _sub("1.2", "SECOND-TOP", 2),
+        _sub("1.1", "FIRST-TOP", 1, [
+            _sub("b)", "FIRST-TOP-B", 2),
+            _sub("a)", "FIRST-TOP-A", 1, [
+                _sub("ii.", "FIRST-TOP-A-II", 2),
+                _sub("i.", "FIRST-TOP-A-I", 1),
+            ]),
+        ]),
+    ]
+
+    html = _render([_condition(tree)])
+
+    expected = [
+        "FIRST-TOP",
+        "FIRST-TOP-A",
+        "FIRST-TOP-A-I",
+        "FIRST-TOP-A-II",
+        "FIRST-TOP-B",
+        "SECOND-TOP",
+    ]
+    found = re.findall(r"\b(?:FIRST|SECOND)-TOP(?:-[AB])?(?:-II?)?\b", html)
+    assert found == expected
+
+
+def test_nested_levels_are_indented_inside_their_parent():
+    """Deeper levels sit inside a nested container so they render indented."""
+    tree = [
+        _sub("1.1", "LEVEL-ONE", 1, [
+            _sub("a)", "LEVEL-TWO", 1, [
+                _sub("i.", "LEVEL-THREE", 1),
+            ]),
+        ]),
+    ]
+
+    html = _render([_condition(tree)])
+
+    # One nested container per parent that has children (level 1 and level 2).
+    assert html.count('class="nested-subconditions"') == 2
