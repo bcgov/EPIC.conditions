@@ -44,7 +44,8 @@ env:
 jobs:
   update-templates:
     runs-on: ubuntu-22.04
-    if: github.repository == 'bcgov/EPIC.conditions'
+    # Only from main, so a manual run can't push an unmerged branch's templates
+    if: github.repository == 'bcgov/EPIC.conditions' && github.ref == 'refs/heads/main'
     environment:
       name: ${{ inputs.environment || 'dev' }}
     concurrency:
@@ -94,13 +95,15 @@ jobs:
             template_key=${template_key^^}
             echo "Updating ${template_key} from ${file_path}"
 
-            template_base64=$(base64 -w 0 "$file_path")
-
-            response=$(curl -sS -w "\n%{http_code}" -X PATCH \
-              "https://${API_HOST}/api/templates/${template_key}" \
-              -H "X-API-Key: ${DOCGEN_API_KEY}" \
-              -H "Content-Type: application/json" \
-              -d "{\"template_content\":\"${template_base64}\",\"app\":\"${APP_NAME}\"}")
+            # Body goes through stdin, not argv: one argument is capped at 128 KiB.
+            # PATCH with the same content is idempotent, so retrying is safe.
+            response=$(printf '{"template_content":"%s","app":"%s"}' "$(base64 -w 0 "$file_path")" "$APP_NAME" |
+              curl -sS -w "\n%{http_code}" -X PATCH \
+                --connect-timeout 10 --max-time 60 --retry 3 \
+                "https://${API_HOST}/api/templates/${template_key}" \
+                -H "X-API-Key: ${DOCGEN_API_KEY}" \
+                -H "Content-Type: application/json" \
+                --data-binary @-)
 
             http_code=$(echo "$response" | tail -n1)
             if [[ $http_code -ge 200 && $http_code -lt 300 ]]; then
