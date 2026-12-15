@@ -315,6 +315,11 @@
 
     .nested-subcondition-item {
       display: block;
+      page-break-inside: auto;
+    }
+
+    .nested-subcondition-row {
+      display: block;
       page-break-inside: avoid;
     }
 
@@ -448,8 +453,14 @@
         <div class="subcondition-row">{% if sub.subcondition_identifier %}<span class="subcondition-identifier">{{ sub.subcondition_identifier }}</span>{% endif %}<span class="subcondition-text">{{ sub.subcondition_text }}</span></div>
         {% if sub.subconditions %}
         <div class="nested-subconditions">
-          {% for nested in sub.subconditions | sort(attribute='sort_order') %}
-          <div class="nested-subcondition-item">{% if nested.subcondition_identifier %}<span class="nested-identifier">{{ nested.subcondition_identifier }}</span>{% endif %}<span class="nested-text">{{ nested.subcondition_text }}</span></div>
+          {# Recursive: renders every level below the first, at any depth. #}
+          {% for nested in sub.subconditions | sort(attribute='sort_order') recursive %}
+          <div class="nested-subcondition-item">
+            <div class="nested-subcondition-row">{% if nested.subcondition_identifier %}<span class="nested-identifier">{{ nested.subcondition_identifier }}</span>{% endif %}<span class="nested-text">{{ nested.subcondition_text }}</span></div>
+            {% if nested.subconditions %}
+            <div class="nested-subconditions">{{ loop(nested.subconditions | sort(attribute='sort_order')) }}</div>
+            {% endif %}
+          </div>
           {% endfor %}
         </div>
         {% endif %}
