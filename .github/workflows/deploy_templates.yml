@@ -6,7 +6,7 @@ name: Deploy Templates
 # CONSOLIDATED_CONDITIONS_TEMPLATE). PATCH only updates: the template must already
 # exist in docgen for that environment.
 #
-# Requires an API_TOKEN secret (the docgen API key) in each GitHub environment.
+# Requires a DOCGEN_API_KEY secret (one of the keys in docgen's DOCGEN_API_KEYS) in each GitHub environment.
 
 on:
   # Auto: template changes merged to main go to dev
@@ -73,13 +73,13 @@ jobs:
 
       - name: Update templates
         env:
-          API_TOKEN: ${{ secrets.API_TOKEN }}
+          DOCGEN_API_KEY: ${{ secrets.DOCGEN_API_KEY }}
           API_HOST: ${{ steps.setup.outputs.api_host }}
         run: |
           set -euo pipefail
 
-          if [[ -z "${API_TOKEN}" ]]; then
-            echo "API_TOKEN secret is not set for this environment"
+          if [[ -z "${DOCGEN_API_KEY}" ]]; then
+            echo "DOCGEN_API_KEY secret is not set for this environment"
             exit 1
           fi
 
@@ -99,7 +99,7 @@ jobs:
 
             response=$(curl -sS -w "\n%{http_code}" -X PATCH \
               "https://${API_HOST}/api/templates/${template_key}" \
-              -H "X-API-Key: ${API_TOKEN}" \
+              -H "X-API-Key: ${DOCGEN_API_KEY}" \
               -H "Content-Type: application/json" \
               -d "{\"template_content\":\"${template_base64}\",\"app\":\"${APP_NAME}\"}")
 
