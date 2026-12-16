@@ -9,17 +9,20 @@ on:
   push:
     branches:
       - main
+    paths:
+      - "condition-web/**"
   workflow_dispatch:
-    inputs:
-      environment:
-        description: "Environment (dev/test/prod)"
-        required: true
-        default: "dev"
 
 defaults:
   run:
     shell: bash
     working-directory: ./condition-web
+
+# Each job keeps the Node version it already ran on. testing and build-check had no
+# version set, so they used the ubuntu-22.04 runner's default Node, which is 22.
+env:
+  LINT_NODE_VERSION: "18.x"
+  NODE_VERSION: "22.x"
 
 jobs:
   setup-job:
@@ -28,23 +31,19 @@ jobs:
     if: github.repository == 'bcgov/EPIC.conditions'
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
       - run: "true"
 
   linting:
     needs: setup-job
     runs-on: ubuntu-22.04
 
-    strategy:
-      matrix:
-        node-version: [18.x]
-
     steps:
-      - uses: actions/checkout@v2
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v1
+      - uses: actions/checkout@v4
+      - name: Use Node.js ${{ env.LINT_NODE_VERSION }}
+        uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ env.LINT_NODE_VERSION }}
       - name: Install dependencies
         run: |
           npm install --legacy-peer-deps
@@ -58,12 +57,12 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
 
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v1
+      - name: Use Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ env.NODE_VERSION }}
 
       - name: Install dependencies
         run: |
@@ -99,15 +98,15 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-      - uses: actions/checkout@v2
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v1
+      - uses: actions/checkout@v4
+      - name: Use Node.js ${{ env.NODE_VERSION }}
+        uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ env.NODE_VERSION }}
       - name: Install dependencies
         run: |
           npm install --legacy-peer-deps
       - name: build to check strictness
         id: build
         run: |
-          npm run build --quiet || true
+          npm run build --quiet

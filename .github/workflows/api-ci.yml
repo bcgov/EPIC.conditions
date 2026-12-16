@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-22.04
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
       - run: "true"
 
   linting:
@@ -32,10 +32,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -47,22 +45,10 @@ jobs:
           sudo apt update
           sudo apt install libsasl2-dev libldap2-dev libssl-dev --yes
           make ci-setup
-      - name: Determine pylint scope
-        id: pylint_scope
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            git fetch origin "${{ github.base_ref }}" --depth=1
-            files=$(git diff --name-only "origin/${{ github.base_ref }}"...HEAD -- 'condition-api/src/**/*.py' | sed 's#^condition-api/##' | tr '\n' ' ')
-            echo "files=$files" >> "$GITHUB_OUTPUT"
-          fi
       - name: Lint with pylint
         id: pylint
         run: |
-          if [ -n "${{ steps.pylint_scope.outputs.files }}" ]; then
-            . venv/bin/activate && pylint -j 0 --rcfile=setup.cfg ${{ steps.pylint_scope.outputs.files }}
-          else
-            make pylint
-          fi
+          make pylint
       - name: Lint with flake8
         id: flake8
         run: |
@@ -111,7 +97,7 @@ jobs:
          with:
            fetch-depth: 0
        - name: Set up Python ${{ matrix.python-version }}
-         uses: actions/setup-python@v4
+         uses: actions/setup-python@v5
          with:
            python-version: ${{ matrix.python-version }}
            cache: pip
@@ -149,9 +135,9 @@ jobs:
         python-version: [3.9]
     name: Build
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
       - name: Build

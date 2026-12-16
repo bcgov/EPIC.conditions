@@ -7,44 +7,63 @@ on:
         description: "Environment (test/prod)"
         required: true
         default: "test"
+        type: choice
+        options:
+          - test
+          - prod
 
 defaults:
   run:
     shell: bash
     working-directory: ./
 
+env:
+  APPS: "condition-api condition-web condition-cron"
+
 jobs:
   deployment:
     runs-on: ubuntu-22.04
+    # Only from main: a run started on another branch would use that branch's copy of this
+    # workflow and push that branch's templates to test/prod.
+    if: github.repository == 'bcgov/EPIC.conditions' && github.ref == 'refs/heads/main'
     environment:
-      name: ${{ github.event.inputs.environment }}
+      name: ${{ inputs.environment }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
 
       - name: Login Openshift
-        shell: bash
         run: |
-          oc login --server=${{secrets.OPENSHIFT_LOGIN_REGISTRY}} --token=${{secrets.OPENSHIFT_SA_TOKEN}}
+          oc login --server=${{ secrets.OPENSHIFT_LOGIN_REGISTRY }} --token=${{ secrets.OPENSHIFT_SA_TOKEN }}
 
       - name: Tag Images and Rollout
-        shell: bash
+        env:
+          NAMESPACE: ${{ secrets.OPENSHIFT_REPOSITORY }}-${{ inputs.environment }}
         run: |
-          oc project ${{ secrets.OPENSHIFT_REPOSITORY }}-tools
-          CURRENT_DATE=$(date +"%d_%m_%Y")
-          oc tag condition-api:${{ github.event.inputs.environment }} condition-api:${{ github.event.inputs.environment }}_bkp_${CURRENT_DATE}
-          oc tag condition-web:${{ github.event.inputs.environment }} condition-web:${{ github.event.inputs.environment }}_bkp_${CURRENT_DATE}
-          oc tag condition-cron:${{ github.event.inputs.environment }} condition-cron:${{ github.event.inputs.environment }}_bkp_${CURRENT_DATE}
-          oc tag condition-api:latest condition-api:${{ github.event.inputs.environment }}
-          oc tag condition-web:latest condition-web:${{ github.event.inputs.environment }}
-          oc tag condition-cron:latest condition-cron:${{ github.event.inputs.environment }}
-          
-          oc rollout restart deployment/condition-api -n ${{ secrets.OPENSHIFT_REPOSITORY }}-${{ github.event.inputs.environment }}
-          oc rollout restart deployment/condition-web -n ${{ secrets.OPENSHIFT_REPOSITORY }}-${{ github.event.inputs.environment }}
-          oc rollout restart deployment/condition-cron -n ${{ secrets.OPENSHIFT_REPOSITORY }}-${{ github.event.inputs.environment }}
+          oc project "${{ secrets.OPENSHIFT_REPOSITORY }}-tools"
+          # Date and time, so a second promotion on the same day keeps the first run's backup
+          BACKUP_TAG="${ENVIRONMENT}_bkp_$(date -u +%Y%m%d_%H%M%S)"
+          for app in $APPS; do
+            oc tag "${app}:${ENVIRONMENT}" "${app}:${BACKUP_TAG}"
+          done
+          for app in $APPS; do
+            oc tag "${app}:latest" "${app}:${ENVIRONMENT}"
+          done
+
+          for app in $APPS; do
+            oc rollout restart "deployment/${app}" -n "$NAMESPACE"
+          done
+          # Fail the run, and skip the template update, if a rollout does not complete
+          for app in $APPS; do
+            oc rollout status "deployment/${app}" -n "$NAMESPACE" --timeout=10m
+          done
 
   update_templates:
     needs: deployment
     uses: ./.github/workflows/deploy_templates.yml
     with:
-      environment: ${{ github.event.inputs.environment }}
+      environment: ${{ inputs.environment }}
     secrets: inherit
