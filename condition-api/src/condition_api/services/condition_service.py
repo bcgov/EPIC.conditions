@@ -435,8 +435,10 @@ class ConditionService:
                 Condition.amended_document_id.is_(None),
             )
         else:
+            # One amendment can amend same-numbered conditions from different documents.
             query = query.filter(
-                Condition.amended_document_id == condition.amended_document_id
+                Condition.amended_document_id == condition.amended_document_id,
+                Condition.document_id == condition.document_id,
             )
 
         existing_numbers = [num[0] for num in query.all() if num[0] is not None]
@@ -587,6 +589,25 @@ class ConditionService:
                     condition_id, subcond_data["subconditions"], parent_id=subcondition_id)
 
     @staticmethod
+    def _get_source_condition(project_id, conditions_data):
+        """Return the condition the user picked to amend, if it is in this project.
+
+        The 'Amend Existing Condition' modal posts the selected condition, id included.
+        It may come from any parent document in the project or a preceding amendment,
+        so it is looked up by id rather than by number within the amendment's parent.
+        """
+        try:
+            source_condition_id = int(conditions_data.get("condition_id"))
+        except (ValueError, TypeError):
+            return None
+
+        return (
+            db.session.query(Condition)
+            .filter(Condition.id == source_condition_id, Condition.project_id == project_id)
+            .first()
+        )
+
+    @staticmethod
     def create_condition(project_id, document_id, conditions_data,
                          allow_duplicate_condition=None, check_condition_over_project=None):
         """Create a new condition."""
@@ -597,15 +618,24 @@ class ConditionService:
         )
 
         amended_document_id = document_id if amendment else None
+        source_condition = ConditionService._get_source_condition(project_id, conditions_data)
 
         if amendment:
-            document = (
-                db.session.query(Document.document_id)
-                .filter(Document.id == amendment[0])
-                .first()
-            )
-            final_document_id = document[0]
-            # Check if a condition exists with the given document_id and condition_number
+            if source_condition:
+                # Amending a selected condition: the amendment's condition belongs to the
+                # document the selected condition came from, which may not be the
+                # amendment's parent document.
+                final_document_id = source_condition.document_id
+            else:
+                document = (
+                    db.session.query(Document.document_id)
+                    .filter(Document.id == amendment[0])
+                    .first()
+                )
+                final_document_id = document[0]
+
+            # Active conditions this amendment supersedes: those with the same number
+            # in the source document, which includes the selected condition.
             existing_conditions = (
                 db.session.query(Condition)
                 .filter(
@@ -615,6 +645,8 @@ class ConditionService:
                 )
                 .all()
             )
+            if source_condition and source_condition.is_active and source_condition not in existing_conditions:
+                existing_conditions.append(source_condition)
 
             ConditionService._check_duplicate_condition_number(
                 condition=Condition(
@@ -680,14 +712,8 @@ class ConditionService:
 
         db.session.commit()
 
-        source_condition_id = conditions_data.get("condition_id")
-        if source_condition_id:
-            try:
-                source_condition_id = int(source_condition_id)
-            except (ValueError, TypeError):
-                source_condition_id = None
-        if source_condition_id:
-            ConditionService._copy_condition_attributes(source_condition_id, new_condition.id)
+        if source_condition:
+            ConditionService._copy_condition_attributes(source_condition.id, new_condition.id)
 
         return {
             "condition_id": new_condition.id
@@ -985,8 +1011,8 @@ class ConditionService:
             )
             .select_from(Project)
             .join(Document, Document.project_id == Project.project_id)
-            .join(Amendment, Amendment.document_id == Document.id)
-            .join(Condition, Condition.amended_document_id == Amendment.amended_document_id)
+            .join(Condition, Condition.document_id == Document.document_id)
+            .join(Amendment, Amendment.amended_document_id == Condition.amended_document_id)
             .filter(filter_condition)
             .group_by(Document.document_id, Condition.condition_number)
             .subquery()
@@ -996,26 +1022,26 @@ class ConditionService:
             if latest_amendment_only:
                 ranked = (
                     db.session.query(
-                        DocumentCategory.id.label('category_id'),
+                        Document.document_id.label('document_id'),
                         Condition.condition_number.label('condition_number'),
                         Amendment.amendment_name.label('amendment_name'),
                         func.row_number().over(
-                            partition_by=[DocumentCategory.id, Condition.condition_number],
+                            partition_by=[Document.document_id, Condition.condition_number],
                             order_by=Amendment.date_issued.desc()
                         ).label('rn')
                     )
                     .select_from(Project)
                     .join(Document, Document.project_id == Project.project_id)
                     .join(DocumentCategory, DocumentCategory.id == Document.document_category_id)
-                    .join(Amendment, Amendment.document_id == Document.id)
-                    .join(Condition, Condition.amended_document_id == Amendment.amended_document_id)
+                    .join(Condition, Condition.document_id == Document.document_id)
+                    .join(Amendment, Amendment.amended_document_id == Condition.amended_document_id)
                     .filter(filter_condition)
                     .filter(Condition.condition_type == ConditionType.AMEND)
                     .subquery()
                 )
                 amendment_subquery = (
                     db.session.query(
-                        ranked.c.category_id.label('id'),
+                        ranked.c.document_id,
                         ranked.c.condition_number,
                         ranked.c.amendment_name.label('amendment_names'),
                     )
@@ -1025,7 +1051,7 @@ class ConditionService:
             else:
                 amendment_subquery = (
                     db.session.query(
-                        DocumentCategory.id,
+                        Document.document_id.label('document_id'),
                         Condition.condition_number,
                         func.string_agg(
                             Amendment.amendment_name.distinct(), ', '
@@ -1034,11 +1060,11 @@ class ConditionService:
                     .select_from(Project)
                     .join(Document, Document.project_id == Project.project_id)
                     .join(DocumentCategory, DocumentCategory.id == Document.document_category_id)
-                    .join(Amendment, Amendment.document_id == Document.id)
-                    .join(Condition, Condition.amended_document_id == Amendment.amended_document_id)
+                    .join(Condition, Condition.document_id == Document.document_id)
+                    .join(Amendment, Amendment.amended_document_id == Condition.amended_document_id)
                     .filter(filter_condition)
                     .filter(Condition.condition_type == ConditionType.AMEND)
-                    .group_by(DocumentCategory.id, Condition.condition_number)
+                    .group_by(Document.document_id, Condition.condition_number)
                     .subquery()
                 )
 
@@ -1103,7 +1129,7 @@ class ConditionService:
                 amendment_subquery,
                 and_(
                     Condition.condition_number == amendment_subquery.c.condition_number,
-                    DocumentCategory.id == amendment_subquery.c.id
+                    Document.document_id == amendment_subquery.c.document_id
                 ),
             )
 
