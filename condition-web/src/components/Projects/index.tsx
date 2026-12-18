@@ -42,6 +42,12 @@ export const Projects = ({ projects, documentType }: ProjectsParams) => {
 
   const { currentPageItems, totalPages, currentPage, setPage } = usePagination(filteredProjects, itemsPerPage);
 
+  // The current page may not exist in the filtered list, so start again from page 1
+  const handleSearchChange = (value: string) => {
+    setProjectSearch(value);
+    setPage(1);
+  };
+
   const handleOpenCreateNewDocument = () => {
     if (hasExtractionRole) {
       navigate({ to: "/documents/extract" });
@@ -87,7 +93,7 @@ export const Projects = ({ projects, documentType }: ProjectsParams) => {
           <SearchFilter
             searchType="project"
             value={projectSearch}
-            onChange={setProjectSearch}
+            onChange={handleSearchChange}
           />
 
           {/* Spacer to push the button to the right */}
