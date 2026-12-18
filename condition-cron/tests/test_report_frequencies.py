@@ -26,7 +26,7 @@ def test_model_is_limited_to_those_frequencies(monkeypatch):
     monkeypatch.setattr(reports, "get_openai_client", lambda: _Client())
 
     try:
-        reports.extract_report_info_using_gpt("text")
+        reports.extract_report_info_using_gpt("text", ["Construction"])
     except RuntimeError:
         pass
 

@@ -21,10 +21,10 @@ from flask_restx import Namespace, Resource
 
 from marshmallow import ValidationError
 
-from condition_api.exceptions import ConditionNumberExistsError,\
+from condition_api.exceptions import ConditionNumberExistsError, \
     ConditionNumberExistsInProjectError, ResourceNotFoundError
 from condition_api.models.condition import Condition as ConditionModel
-from condition_api.schemas.condition import ConditionSchema,\
+from condition_api.schemas.condition import ConditionSchema, \
     ProjectDocumentConditionDetailSchema, ProjectDocumentConditionSchema
 from condition_api.services.condition_service import ConditionService
 from condition_api.utils.roles import EpicConditionRole

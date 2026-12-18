@@ -6,8 +6,8 @@ A condition Python flask API application to be used as a template.
 
 ## Backend Setup in WSL
 
-## Step 1. Install Python 3.12.4
-Ensure Python 3.12.4 is installed in your WSL environment. Download it from the [official Python website](https://www.python.org/downloads/release/python-3124/).
+## Step 1. Install Python 3.15
+Ensure Python 3.15 is installed in your WSL environment. Download it from the [official Python website](https://www.python.org/downloads/release/python-3153/).
 
 ## Step 2. Set Up PYTHONPATH
 Add the following line to your `.bashrc` or `.zshrc` file to set the `PYTHONPATH` environment variable:

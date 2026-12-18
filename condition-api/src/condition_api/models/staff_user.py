@@ -68,15 +68,15 @@ class StaffUser(BaseModel):
         if not user:
             return None
 
-        update_fields = dict(
-            first_name=user_dict.get('first_name', user.first_name),
-            middle_name=user_dict.get('middle_name', user.middle_name),
-            last_name=user_dict.get('last_name', user.last_name),
-            position=user_dict.get('position', user.position),
-            work_email_address=user_dict.get('work_email_address', user.work_email_address),
-            work_contact_number=user_dict.get('work_contact_number', user.work_contact_number),
-            auth_guid=user_dict.get('auth_guid', user.auth_guid),
-        )
+        update_fields = {
+            'first_name': user_dict.get('first_name', user.first_name),
+            'middle_name': user_dict.get('middle_name', user.middle_name),
+            'last_name': user_dict.get('last_name', user.last_name),
+            'position': user_dict.get('position', user.position),
+            'work_email_address': user_dict.get('work_email_address', user.work_email_address),
+            'work_contact_number': user_dict.get('work_contact_number', user.work_contact_number),
+            'auth_guid': user_dict.get('auth_guid', user.auth_guid),
+        }
         query.update(update_fields)
         db.session.commit()
         return user
