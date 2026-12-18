@@ -16,6 +16,11 @@ from condition_api.models.condition_attribute import ConditionAttribute
 from condition_api.models.iem_terms import IEMTerms
 from condition_api.models.management_plan import ManagementPlan
 from condition_api.models.report import Report
+from condition_api.services.condition_approval_service import (
+    STATUS_AWAITING_CONFIRMATION,
+    STATUS_CONFIRMED,
+    ConditionApprovalService,
+)
 from condition_api.services.condition_service import ConditionService
 from condition_api.utils.enums import ConditionType
 from tests.utilities.factory_utils import (
@@ -290,3 +295,47 @@ def test_amending_does_not_copy_attributes_from_another_project(session, amend_s
     assert session.query(ManagementPlan).filter_by(condition_id=new_id).count() == 0
     assert session.query(ConditionAttribute).filter_by(condition_id=new_id).count() == 0
     assert session.query(Report).filter_by(condition_id=new_id).count() == 0
+
+
+def _confirm_information_and_requirements(condition_id):
+    """Confirm the condition's information (topic tags) and requirements, as the condition page does."""
+    for data in ({"is_topic_tags_approved": True}, {"is_approved": True}):
+        ConditionService.update_condition(
+            data, condition_id, check_condition_exists=True, check_condition_over_project=True)
+
+
+def test_amended_condition_awaits_confirmation_until_plan_confirmed(session, amend_setup):
+    """Confirming everything except the copied management plan does not confirm the condition."""
+    s = amend_setup
+    _add_attributes(session, s["other_5"])
+
+    new_id = _amend(s["project"], s["amendment"], s["other_5"])
+    assert session.get(Condition, new_id).is_condition_attributes_approved is False
+
+    _confirm_information_and_requirements(new_id)
+
+    new_condition = session.get(Condition, new_id)
+    assert new_condition.is_condition_attributes_approved is False
+    assert ConditionApprovalService.compute_condition_status(new_condition) == STATUS_AWAITING_CONFIRMATION
+
+
+def test_amended_condition_independent_attributes_start_unconfirmed(session, amend_setup):
+    """Copied attributes that belong to no package still need to be confirmed."""
+    s = amend_setup
+    factory_condition_attribute_model(s["other_5"].id)
+
+    new_id = _amend(s["project"], s["amendment"], s["other_5"])
+    _confirm_information_and_requirements(new_id)
+
+    assert session.get(Condition, new_id).is_condition_attributes_approved is False
+
+
+def test_amended_condition_without_attributes_can_be_confirmed(session, amend_setup):
+    """With no attributes to confirm, confirming the information and requirements is enough."""
+    s = amend_setup
+
+    new_id = _amend(s["project"], s["amendment"], s["other_5"])
+    _confirm_information_and_requirements(new_id)
+
+    new_condition = session.get(Condition, new_id)
+    assert ConditionApprovalService.compute_condition_status(new_condition) == STATUS_CONFIRMED

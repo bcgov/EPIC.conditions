@@ -759,6 +759,7 @@ class ConditionService:
                 target_condition.requires_iem_terms = source_condition.requires_iem_terms
             if source_condition.requires_report is not None:
                 target_condition.requires_report = source_condition.requires_report
+            target_condition.is_condition_attributes_approved = False
 
         source_plans = db.session.query(ManagementPlan).filter_by(
             condition_id=source_condition_id

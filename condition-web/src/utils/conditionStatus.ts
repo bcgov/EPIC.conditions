@@ -22,6 +22,9 @@ type ConditionStatusInput = {
   is_condition_attributes_approved?: boolean | null;
 };
 
+const isConfirmedOrOmitted = (flag?: boolean | null) =>
+  flag === undefined || flag === true;
+
 export const deriveConditionStatus = (
   condition: ConditionStatusInput
 ): DocumentStatus => {
@@ -31,8 +34,8 @@ export const deriveConditionStatus = (
 
   const fullyApproved =
     condition.is_approved === true &&
-    condition.is_topic_tags_approved !== false &&
-    condition.is_condition_attributes_approved !== false;
+    isConfirmedOrOmitted(condition.is_topic_tags_approved) &&
+    isConfirmedOrOmitted(condition.is_condition_attributes_approved);
 
   return fullyApproved ? "true" : "false";
 };
