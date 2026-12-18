@@ -966,7 +966,7 @@ class ConditionService:
         include_condition_attributes=False,
         user_is_internal=False,
         latest_amendment_only=False,
-    ):  # pylint: disable=too-many-arguments
+    ):  # pylint: disable=too-many-arguments, too-many-positional-arguments
         """Fetch all consolidated conditions."""
         filter_condition = (
             Project.project_id == project_id
