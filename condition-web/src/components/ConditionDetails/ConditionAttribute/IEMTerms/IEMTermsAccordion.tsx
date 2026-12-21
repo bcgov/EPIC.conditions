@@ -649,6 +649,8 @@ const IEMTermsAccordion: React.FC<Props> = ({
 
       <DeleteConfirmationModal
         open={isDeleteModalOpen}
+        title="Delete IEM Terms of Engagement"
+        description="By deleting this IEM Terms of Engagement, you will lose all of its associated attributes.<br/><br/>Are you sure you wish to proceed?"
         onClose={() => setIsDeleteModalOpen(false)}
         onConfirm={() => {
           onDelete?.(attributes.id);
