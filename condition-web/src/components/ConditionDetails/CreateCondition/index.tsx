@@ -25,6 +25,13 @@ import CloseIcon from '@mui/icons-material/Close';
 import LoadingButton from "../../Shared/Buttons/LoadingButton";
 import { useQueryClient } from "@tanstack/react-query";
 import { QUERY_KEY } from "@/hooks/api/constants";
+import {
+  CONDITION_NUMBER_ERROR,
+  CONDITION_NUMBER_MAX_LENGTH,
+  isConditionNumberFormatError,
+  isValidConditionNumber,
+  normalizeConditionNumber,
+} from "@/utils/conditionNumber";
 
 const FormLabelCell = styled(StyledTableHeadCell)({
   borderBottom: "none",
@@ -64,6 +71,7 @@ export const CreateConditionPage = ({
 
   const [tags, setTags] = useState<string[]>(condition?.topic_tags ?? []);
   const [conditionNumberError, setConditionNumberError] = useState(false);
+  const [conditionNumberFormatError, setConditionNumberFormatError] = useState(false);
   const [conditionNameError, setConditionNameError] = useState(false);
   const [conditionConflictError, setConditionConflictError] = useState(false);
   const [preconditionFailedError, setPreconditionFailedError] = useState(false);
@@ -75,6 +83,7 @@ export const CreateConditionPage = ({
   const handleInputChange = (key: keyof ConditionModel) => (event: React.ChangeEvent<HTMLInputElement>) => {
     const updatedValue = event.target.value;
     setConditionNumberError(false);
+    setConditionNumberFormatError(false);
     setConditionNameError(false);
     setConditionConflictError(false);
     setPreconditionFailedError(false);
@@ -105,8 +114,12 @@ export const CreateConditionPage = ({
       errorFlag = true;
     }
 
-    if (!condition?.condition_number) {
+    const conditionNumber = normalizeConditionNumber(condition?.condition_number);
+    if (!conditionNumber) {
       setConditionNumberError(true);
+      errorFlag = true;
+    } else if (!isValidConditionNumber(conditionNumber)) {
+      setConditionNumberFormatError(true);
       errorFlag = true;
     }
 
@@ -122,7 +135,8 @@ export const CreateConditionPage = ({
     }
 
     try {
-      const { condition_id, condition_attributes, ...data } = condition;
+      const { condition_id, condition_attributes, ...rest } = condition;
+      const data = { ...rest, condition_number: conditionNumber };
       const response = await saveCondition({ conditionDetails: data, allowDuplicateCondition });
       if (response) {
         notify.success("Condition created successfully");
@@ -147,6 +161,8 @@ export const CreateConditionPage = ({
       };
       if (responseError.response?.status === 409) {
         setConditionConflictError(true);
+      } else if (isConditionNumberFormatError(error)) {
+        setConditionNumberFormatError(true);
       } else if (responseError.response?.status === 412) {
         setPreconditionFailedError(true);
         setErrorMessage(responseError.response.data?.message || ""); // Set error message
@@ -253,9 +269,10 @@ export const CreateConditionPage = ({
                 variant="outlined"
                 size="small"
                 sx={{ width: '90%' }}
-                value={condition?.condition_number}
+                value={condition?.condition_number ?? ""}
                 onChange={handleInputChange('condition_number')}
-                error={conditionNumberError}
+                inputProps={{ maxLength: CONDITION_NUMBER_MAX_LENGTH }}
+                error={conditionNumberError || conditionNumberFormatError}
                 helperText={conditionNumberError ? "Please enter a Condition Number" : ""}
               />
             </Box>
@@ -278,6 +295,22 @@ export const CreateConditionPage = ({
             </Box>
           </Grid>
         </Grid>
+        {conditionNumberFormatError && (
+          <Grid
+            item
+            xs={12}
+            sx={{
+              display: "flex",
+              flexDirection: "row",
+              paddingLeft: "18px",
+              marginTop: "-20px",
+              marginBottom: "15px",
+              color: "#CE3E39",
+            }}
+          >
+            {CONDITION_NUMBER_ERROR}
+          </Grid>
+        )}
         {conditionConflictError && (
           <Grid
             item

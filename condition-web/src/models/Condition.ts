@@ -9,7 +9,7 @@ export enum ConditionType {
 export interface ConditionModel {
   condition_id?: number;
   condition_name?: string;
-  condition_number?: number;
+  condition_number?: string | null;
   condition_text?: string;
   amendment_names?: string;
   effective_document_id?: string;
@@ -37,7 +37,7 @@ export const createDefaultCondition = (): ConditionModel => {
   return {
       condition_id: 0,
       condition_name: '',
-      condition_number: 0,
+      condition_number: '',
       condition_text: '',
       amendment_names: '',
       effective_document_id: '',
@@ -59,7 +59,7 @@ export const createDefaultCondition = (): ConditionModel => {
 };
 
 export interface updateTopicTagsModel {
-  condition_number?: number;
+  condition_number?: string | null;
   condition_name?: string;
   topic_tags?: string[];
   is_approved?: boolean;

@@ -12,6 +12,7 @@ import { ConditionModel } from "@/models/Condition";
 import { StyledTableHeadCell } from "../Shared/Table/common";
 import ConditionTableRow from "./ConditionTableRow";
 import { DocumentTypes } from "@/utils/enums";
+import { compareConditionNumbers, normalizeConditionNumber } from "@/utils/conditionNumber";
 import { useState } from "react";
 
 type Order = "asc" | "desc";
@@ -47,8 +48,15 @@ export default function ConditionTable({
         const aValue = a[orderBy];
         const bValue = b[orderBy];
 
+        // Condition numbers: natural order (1, 2, 7, 7A, 10, A1, ...), empty numbers always last
+        if (orderBy === "condition_number") {
+            const result = compareConditionNumbers(aValue, bValue);
+            const bothHaveNumbers = normalizeConditionNumber(aValue) && normalizeConditionNumber(bValue);
+            return order === "asc" || !bothHaveNumbers ? result : -result;
+        }
+
         // Numeric columns
-        if (["condition_number", "year_issued"].includes(orderBy)) {
+        if (["year_issued"].includes(orderBy)) {
             const aNum = Number(aValue) || 0;
             const bNum = Number(bValue) || 0;
             return order === "asc" ? aNum - bNum : bNum - aNum;

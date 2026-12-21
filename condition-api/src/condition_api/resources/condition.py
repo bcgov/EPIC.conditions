@@ -97,6 +97,8 @@ class ConditionDetailsPatchResource(Resource):
                 conditions_data, condition_id, check_condition_exists,
                 check_condition_over_project)
             return ConditionSchema().dump(updated_condition), HTTPStatus.OK
+        except ValidationError as err:
+            return {"message": str(err)}, HTTPStatus.BAD_REQUEST
         except ConditionNumberExistsError as err:
             return {"message": str(err)}, HTTPStatus.CONFLICT
         except ConditionNumberExistsInProjectError as err:
