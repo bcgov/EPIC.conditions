@@ -130,4 +130,39 @@ describe("projects page", () => {
     // Assert that mock conditions data rendered
     cy.contains("Test Condition").should("exist"); // adjust key text from mockConditions
   });
+
+  it("returns to page 1 when searching from a later page", () => {
+    const manyProjects = [
+      ...Array.from({ length: 11 }, (_, i) => ({
+        ...mockProjects[0],
+        project_id: `project-${i + 1}`,
+        project_name: `Mine ${i + 1}`,
+      })),
+      { ...mockProjects[0], project_id: "red-chris", project_name: "Red Chris" },
+    ];
+
+    cy.intercept("GET", `${AppConfig.apiUrl}/projects`, {
+      body: manyProjects,
+    }).as("getProjects");
+
+    cy.intercept("GET", `${AppConfig.apiUrl}/documents/type`, {
+      body: mockDocumentTypes,
+    }).as("getDocumentTypes");
+
+    mountDefaultPage();
+
+    cy.get('button[aria-label="Go to page 2"]').click();
+    cy.contains("Showing 11 to 12 of 12 results").should("exist");
+
+    // "mine" matches 11 projects, so page 2 stays valid but is still the wrong page
+    cy.get('input[placeholder="Search Projects"]').type("mine");
+    cy.contains("Showing 1 to 10 of 11 results").should("exist");
+
+    cy.get('button[aria-label="Go to page 2"]').click();
+    cy.contains("Showing 11 to 11 of 11 results").should("exist");
+
+    cy.get('input[placeholder="Search Projects"]').clear().type("red chris");
+    cy.contains("Showing 1 to 1 of 1 results").should("exist");
+    cy.contains("Red Chris").should("exist");
+  });
 });
