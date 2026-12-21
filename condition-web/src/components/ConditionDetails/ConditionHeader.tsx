@@ -14,6 +14,13 @@ import ChipInput from "../Shared/Chips/ChipInput";
 import { HTTP_STATUS_CODES } from "../../hooks/api/constants";
 import { useInvalidateConditionApprovalCaches } from "../../hooks/api/useInvalidateConditionApprovalCaches";
 import { useHasAllowedRoles, KeycloakRoles } from "@/hooks/useAuthorization";
+import {
+    CONDITION_NUMBER_ERROR,
+    CONDITION_NUMBER_MAX_LENGTH,
+    isConditionNumberFormatError,
+    isValidConditionNumber,
+    normalizeConditionNumber,
+} from "@/utils/conditionNumber";
 
 type ConditionHeaderProps = {
     conditionId: number;
@@ -33,9 +40,10 @@ const ConditionHeader = ({
     const invalidateApprovalCaches = useInvalidateConditionApprovalCaches();
     const canManage = useHasAllowedRoles([KeycloakRoles.MANAGE_CONDITIONS]);
     const [editConditionMode, setEditConditionMode] = useState(false);
-    const [conditionNumber, setConditionNumber] = useState(condition?.condition_number || "");
+    const [conditionNumber, setConditionNumber] = useState(normalizeConditionNumber(condition?.condition_number));
     const [conditionName, setConditionName] = useState(condition?.condition_name || "");
     const [conditionConflictError, setConditionConflictError] = useState(false);
+    const [conditionNumberFormatError, setConditionNumberFormatError] = useState(false);
     const [approvalError, setApprovalError] = useState(false);
     const [approvalErrorMessage, setApprovalErrorMessage] = useState("");
 
@@ -72,14 +80,24 @@ const ConditionHeader = ({
 
     const handleEditToggle = () => {
       setConditionConflictError(false);
+      setConditionNumberFormatError(false);
       setApprovalError(false);
       setApprovalErrorMessage('');
       setEditConditionMode((prev) => !prev);
     };
 
     const handleSave = async () => {
-        if (!conditionNumber) {
+        const trimmedConditionNumber = normalizeConditionNumber(conditionNumber);
+        if (!trimmedConditionNumber) {
           notify.error("Condition number is required.");
+          return;
+        }
+
+        const conditionNumberChanged =
+          trimmedConditionNumber !== normalizeConditionNumber(condition.condition_number);
+
+        if (conditionNumberChanged && !isValidConditionNumber(trimmedConditionNumber)) {
+          setConditionNumberFormatError(true);
           return;
         }
 
@@ -90,12 +108,12 @@ const ConditionHeader = ({
 
         const data: PartialUpdateTopicTagsModel = {};
 
-        if (Number(conditionNumber) !== Number(condition.condition_number)) {
+        if (conditionNumberChanged) {
             if (isAmendCondition) {
               setConditionConflictError(true);
               return;
             }
-            data.condition_number = conditionNumber ? Number(conditionNumber) : condition.condition_number;
+            data.condition_number = trimmedConditionNumber;
         }
 
         if (conditionName !== condition.condition_name) {
@@ -105,8 +123,10 @@ const ConditionHeader = ({
         if (Object.keys(data).length > 0) {
           try {
             await updateConditionDetails(data);
+            setConditionNumber(trimmedConditionNumber);
             setEditConditionMode(false);
             setConditionConflictError(false);
+            setConditionNumberFormatError(false);
             setApprovalErrorMessage('');
             setApprovalError(false);
           } catch (error) {
@@ -116,13 +136,17 @@ const ConditionHeader = ({
               }).response?.status === HTTP_STATUS_CODES.CONFLICT
             ) {
               setConditionConflictError(true);
+            } else if (isConditionNumberFormatError(error)) {
+              setConditionNumberFormatError(true);
             } else {
               notify.error("Failed to save condition.");
             }
           }
         } else {
+          setConditionNumber(trimmedConditionNumber);
           setEditConditionMode(false);
           setConditionConflictError(false);
+          setConditionNumberFormatError(false);
         }
     };
 
@@ -186,7 +210,10 @@ const ConditionHeader = ({
                     onChange={(e) => {
                       setConditionNumber(e.target.value);
                       setConditionConflictError(false);
+                      setConditionNumberFormatError(false);
                     }}
+                    error={conditionNumberFormatError}
+                    inputProps={{ maxLength: CONDITION_NUMBER_MAX_LENGTH }}
                     sx={{
                       width: calculateWidth(String(conditionNumber)),
                       "& .MuiOutlinedInput-root": {
@@ -353,6 +380,20 @@ const ConditionHeader = ({
                     )}
                   </Stack>
                 </>
+              )}
+              {conditionNumberFormatError && (
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: "row",
+                    marginBottom: "15px",
+                    color: "#CE3E39",
+                    marginTop: 1,
+                    fontSize: "14px",
+                  }}
+                >
+                  {CONDITION_NUMBER_ERROR}
+                </Box>
               )}
               {conditionConflictError && (
                 <Box

@@ -4,9 +4,10 @@ Manages the condition
 """
 from condition_api.schemas.condition_attribute import ConditionAttributesSchema
 from condition_api.schemas.subcondition import SubconditionSchema
+from condition_api.utils.condition_number import normalize_condition_number
 from condition_api.utils.enums import ConditionType
 
-from marshmallow import Schema, fields, pre_load
+from marshmallow import Schema, ValidationError, fields, pre_load
 from marshmallow_enum import EnumField
 
 
@@ -24,9 +25,24 @@ class ConditionSchema(Schema):
             data = {k: v for k, v in data.items() if k != "status"}
         return data
 
+    @pre_load
+    def _normalize_condition_number(self, data, **kwargs):  # pylint: disable=unused-argument
+        """Trim the condition number and refuse anything but letters and digits.
+
+        Blank becomes null. Whole numbers sent by older clients (7) are accepted
+        as their text form ("7").
+        """
+        if isinstance(data, dict) and "condition_number" in data:
+            try:
+                number = normalize_condition_number(data["condition_number"])
+            except ValueError as err:
+                raise ValidationError(str(err), field_name="condition_number") from err
+            data = {**data, "condition_number": number}
+        return data
+
     condition_id = fields.Str(data_key="condition_id")
     condition_name = fields.Str(data_key="condition_name", allow_none=True)
-    condition_number = fields.Int(data_key="condition_number", allow_none=True)
+    condition_number = fields.Str(data_key="condition_number", allow_none=True)
     condition_text = fields.Str(data_key="condition_text", allow_none=True)
     topic_tags = fields.List(fields.Str(), data_key="topic_tags", allow_none=True)
     subtopic_tags = fields.List(fields.Str(), data_key="subtopic_tags", allow_none=True)
@@ -80,7 +96,7 @@ class ConsolidatedConditionSchema(Schema):
 
     condition_name = fields.Str(data_key="condition_name", allow_none=True)
     plan_name = fields.Str(data_key="plan_name", allow_none=True)
-    condition_number = fields.Int(data_key="condition_number", allow_none=True)
+    condition_number = fields.Str(data_key="condition_number", allow_none=True)
     condition_text = fields.Str(data_key="condition_text", allow_none=True)
     topic_tags = fields.List(fields.Str(), data_key="topic_tags", allow_none=True)
     subtopic_tags = fields.List(fields.Str(), data_key="subtopic_tags", allow_none=True)

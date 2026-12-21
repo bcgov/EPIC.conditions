@@ -97,11 +97,12 @@ class ExtractionImportService:
         return key_map
 
     def _create_condition(self, data: dict[str, Any]) -> Condition:
+        condition_number = data.get("condition_number")
         condition = Condition(
             project_id=self.project_id,
             document_id=self.document_id,
             condition_name=data.get("condition_name"),
-            condition_number=data.get("condition_number"),
+            condition_number=None if condition_number is None else str(condition_number),
             condition_text=data.get("condition_text"),
             topic_tags=self._list_or_none(data.get("topic_tags")),
             subtopic_tags=self._list_or_none(data.get("subtopic_tags")),

@@ -43,6 +43,8 @@ from condition_api.models.subcondition import Subcondition
 from condition_api.schemas.condition import ConsolidatedConditionSchema, ProjectDocumentConditionSchema
 from condition_api.services.condition_approval_service import ConditionApprovalService
 from condition_api.services.condition_attribute_service import ConditionAttributeService
+from condition_api.utils.condition_number import (
+    condition_number_column_key, condition_number_key, condition_number_sort_key)
 from condition_api.utils.enums import AttributeKeys, ConditionType, IEMTermsConfig
 
 ENABLE_NEW_SUBMIT_FLOW = _Config.ENABLE_NEW_SUBMIT_FLOW
@@ -173,7 +175,8 @@ class ConditionService:
             .outerjoin(
                 amendment_subquery,
                 and_(
-                    conditions.condition_number == amendment_subquery.c.condition_number,
+                    condition_number_column_key(conditions.condition_number)
+                    == amendment_subquery.c.condition_number_key,
                     conditions.document_id == amendment_subquery.c.document_id
                 )
             )
@@ -209,9 +212,12 @@ class ConditionService:
                 date_issued_query,
                 document_label_query
             )
-            .order_by(conditions.condition_number)
+            .order_by(conditions.id)
             .all()
         )
+        # Natural order (1, 2, 7, 7A, 10, A1, A2, A10, B1) can't be expressed as a
+        # plain ORDER BY on a text column, so sort here.
+        condition_data = sorted(condition_data, key=lambda row: condition_number_sort_key(row.condition_number))
 
         conditions_map = {}
 
@@ -286,7 +292,7 @@ class ConditionService:
 
         return (
             db.session.query(
-                conditions.condition_number,
+                condition_number_column_key(conditions.condition_number).label("condition_number_key"),
                 conditions.document_id.label("document_id"),
                 func.string_agg(amendments.amendment_name.distinct(), ', ').label('amendment_names')
             )
@@ -297,7 +303,7 @@ class ConditionService:
                 (projects.project_id == project_id) & (documents.document_id == document_id) &
                 (conditions.condition_type == ConditionType.AMEND)
             )
-            .group_by(conditions.condition_number, conditions.document_id)
+            .group_by(condition_number_column_key(conditions.condition_number), conditions.document_id)
             .subquery()
         )
 
@@ -441,8 +447,8 @@ class ConditionService:
                 Condition.document_id == condition.document_id,
             )
 
-        existing_numbers = [num[0] for num in query.all() if num[0] is not None]
-        if condition_number in existing_numbers:
+        existing_numbers = {condition_number_key(num[0]) for num in query.all() if num[0] is not None}
+        if condition_number_key(condition_number) in existing_numbers:
             raise ConditionNumberExistsError("This condition number already exists. Please enter a new one.")
 
     @staticmethod
@@ -455,12 +461,12 @@ class ConditionService:
         )
 
         condition_map = {
-            c[0]: {"project_id": c[1], "document_id": c[2], "condition_name": c[3]}
+            condition_number_key(c[0]): {"project_id": c[1], "document_id": c[2], "condition_name": c[3]}
             for c in query.all() if c[0] is not None
         }
 
-        if condition_number in condition_map:
-            meta = condition_map[condition_number]
+        if condition_number_key(condition_number) in condition_map:
+            meta = condition_map[condition_number_key(condition_number)]
             project = db.session.query(Project).filter_by(project_id=meta["project_id"]).first()
             document = db.session.query(Document).filter_by(document_id=meta["document_id"]).first()
 
@@ -489,7 +495,7 @@ class ConditionService:
     def _deactivate_existing_condition(condition, condition_number):
         existing = db.session.query(Condition).filter(
             Condition.document_id == condition.document_id,
-            Condition.condition_number == condition_number,
+            condition_number_column_key(Condition.condition_number) == condition_number_key(condition_number),
             Condition.amended_document_id.is_(None)
         ).first()
 
@@ -635,12 +641,14 @@ class ConditionService:
                 final_document_id = document[0]
 
             # Active conditions this amendment supersedes: those with the same number
-            # in the source document, which includes the selected condition.
+            # in the source document, which includes the selected condition. A7 and a7 are
+            # the same number; 7 and A7 are not.
             existing_conditions = (
                 db.session.query(Condition)
                 .filter(
                     Condition.document_id == final_document_id,
-                    Condition.condition_number == conditions_data.get("condition_number"),
+                    condition_number_column_key(Condition.condition_number)
+                    == condition_number_key(conditions_data.get("condition_number")),
                     Condition.is_active.is_(True)
                 )
                 .all()
@@ -1006,7 +1014,7 @@ class ConditionService:
         latest_amendment_subquery = (
             db.session.query(
                 Document.document_id.label("document_id"),
-                Condition.condition_number,
+                condition_number_column_key(Condition.condition_number).label("condition_number_key"),
                 func.max(Amendment.date_issued).label("latest_amendment_date"),
             )
             .select_from(Project)
@@ -1014,7 +1022,7 @@ class ConditionService:
             .join(Condition, Condition.document_id == Document.document_id)
             .join(Amendment, Amendment.amended_document_id == Condition.amended_document_id)
             .filter(filter_condition)
-            .group_by(Document.document_id, Condition.condition_number)
+            .group_by(Document.document_id, condition_number_column_key(Condition.condition_number))
             .subquery()
         )
 
@@ -1023,10 +1031,12 @@ class ConditionService:
                 ranked = (
                     db.session.query(
                         Document.document_id.label('document_id'),
-                        Condition.condition_number.label('condition_number'),
+                        condition_number_column_key(Condition.condition_number).label('condition_number_key'),
                         Amendment.amendment_name.label('amendment_name'),
                         func.row_number().over(
-                            partition_by=[Document.document_id, Condition.condition_number],
+                            partition_by=[
+                                Document.document_id, condition_number_column_key(Condition.condition_number)
+                            ],
                             order_by=Amendment.date_issued.desc()
                         ).label('rn')
                     )
@@ -1042,7 +1052,7 @@ class ConditionService:
                 amendment_subquery = (
                     db.session.query(
                         ranked.c.document_id,
-                        ranked.c.condition_number,
+                        ranked.c.condition_number_key,
                         ranked.c.amendment_name.label('amendment_names'),
                     )
                     .filter(ranked.c.rn == 1)
@@ -1052,7 +1062,7 @@ class ConditionService:
                 amendment_subquery = (
                     db.session.query(
                         Document.document_id.label('document_id'),
-                        Condition.condition_number,
+                        condition_number_column_key(Condition.condition_number).label('condition_number_key'),
                         func.string_agg(
                             Amendment.amendment_name.distinct(), ', '
                         ).label('amendment_names'),
@@ -1064,7 +1074,7 @@ class ConditionService:
                     .join(Amendment, Amendment.amended_document_id == Condition.amended_document_id)
                     .filter(filter_condition)
                     .filter(Condition.condition_type == ConditionType.AMEND)
-                    .group_by(Document.document_id, Condition.condition_number)
+                    .group_by(Document.document_id, condition_number_column_key(Condition.condition_number))
                     .subquery()
                 )
 
@@ -1115,7 +1125,8 @@ class ConditionService:
             .outerjoin(
                 latest_amendment_subquery,
                 and_(
-                    Condition.condition_number == latest_amendment_subquery.c.condition_number,
+                    condition_number_column_key(Condition.condition_number)
+                    == latest_amendment_subquery.c.condition_number_key,
                     Document.document_id == latest_amendment_subquery.c.document_id,
                 ),
             )
@@ -1128,7 +1139,8 @@ class ConditionService:
             query = query.outerjoin(
                 amendment_subquery,
                 and_(
-                    Condition.condition_number == amendment_subquery.c.condition_number,
+                    condition_number_column_key(Condition.condition_number)
+                    == amendment_subquery.c.condition_number_key,
                     Document.document_id == amendment_subquery.c.document_id
                 ),
             )
@@ -1156,9 +1168,10 @@ class ConditionService:
                     Condition.condition_number.is_(None)
                 )
             )
-        ).order_by(Condition.condition_number)
+        ).order_by(Condition.id)
 
-        condition_data = query.all()
+        # Natural order (1, 2, 7, 7A, 10, A1, A2, A10, B1); see get_all_conditions.
+        condition_data = sorted(query.all(), key=lambda row: condition_number_sort_key(row.condition_number))
 
         if not condition_data:
             return []

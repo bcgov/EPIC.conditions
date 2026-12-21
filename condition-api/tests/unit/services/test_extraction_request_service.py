@@ -243,11 +243,11 @@ def test_import_request_loads_reports_and_resolves_cross_condition_plan_link():
     ExtractionRequestService.import_request(request.id)
 
     plan = db.session.query(ManagementPlan).filter_by(condition_id=(
-        db.session.query(Condition).filter_by(condition_number=1, document_id=document.document_id).one().id
+        db.session.query(Condition).filter_by(condition_number="1", document_id=document.document_id).one().id
     )).one()
     assert plan.name == "Aquatic Effects Monitoring Plan"
 
-    condition_12 = db.session.query(Condition).filter_by(condition_number=12, document_id=document.document_id).one()
+    condition_12 = db.session.query(Condition).filter_by(condition_number="12", document_id=document.document_id).one()
     assert condition_12.requires_report is True
 
     reports = db.session.query(Report).filter_by(condition_id=condition_12.id).order_by(Report.id.asc()).all()

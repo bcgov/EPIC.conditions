@@ -21,7 +21,7 @@ class Condition(BaseModel):
                                  ForeignKey('condition.amendments.amended_document_id',
                                             ondelete='CASCADE'), nullable=True)
     condition_name = Column(Text, nullable=True)
-    condition_number = Column(Integer, nullable=True)
+    condition_number = Column(String(50), nullable=True)
     condition_text = Column(Text, nullable=True)
     topic_tags = Column(ARRAY(Text), nullable=True)
     subtopic_tags = Column(ARRAY(Text), nullable=True)

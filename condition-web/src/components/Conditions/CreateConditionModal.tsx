@@ -24,6 +24,13 @@ import { notify } from "@/components/Shared/Snackbar/snackbarStore";
 import { useNavigate } from "@tanstack/react-router";
 import { HTTP_STATUS_CODES } from "../../hooks/api/constants";
 import { DocumentTypes } from "@/utils/enums";
+import {
+  CONDITION_NUMBER_ERROR,
+  CONDITION_NUMBER_MAX_LENGTH,
+  isConditionNumberFormatError,
+  isValidConditionNumber,
+  normalizeConditionNumber,
+} from "@/utils/conditionNumber";
 
 type ConditionModalProps = {
   open: boolean;
@@ -47,6 +54,7 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
   const [conditionNumber, setConditionNumber] = useState("");
   const [conditionName, setConditionName] = useState("");
   const [conditionConflictError, setConditionConflictError] = useState(false);
+  const [conditionNumberFormatError, setConditionNumberFormatError] = useState(false);
 
   const { mutateAsync: createCondition } = useCreateCondition(projectId, documentId, selectedMode === "add");
 
@@ -81,6 +89,8 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
 
       if (err.response?.status === HTTP_STATUS_CODES.CONFLICT) {
         setConditionConflictError(true);
+      } else if (isConditionNumberFormatError(error)) {
+        setConditionNumberFormatError(true);
       } else {
         notify.error("Failed to create condition");
       }
@@ -93,6 +103,7 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
     setConditionNumber("");
     setConditionName("");
     setConditionConflictError(false);
+    setConditionNumberFormatError(false);
     setSelectedDocumentId("");
     setSelectedConditionId(null);
     setLoadCondition(false);
@@ -241,10 +252,13 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
                     value={conditionNumber}
                     onChange={(e) => {
                       setConditionNumber(e.target.value);
+                      setConditionNumberFormatError(false);
                       if (conditionConflictError) {
                         setConditionConflictError(false);
                       }
                     }}
+                    error={conditionNumberFormatError}
+                    inputProps={{ maxLength: CONDITION_NUMBER_MAX_LENGTH }}
                     fullWidth
                     size="small"
                     InputLabelProps={{
@@ -299,7 +313,19 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
                   />
                 </Box>
               </Stack>
-              {conditionConflictError ? (
+              {conditionNumberFormatError ? (
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: "row",
+                    marginBottom: "15px",
+                    color: "#CE3E39",
+                    marginTop: "-20px",
+                  }}
+                >
+                  {CONDITION_NUMBER_ERROR}
+                </Box>
+              ) : conditionConflictError ? (
                 <Box
                   sx={{
                     display: "flex",
@@ -336,8 +362,13 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
             sx={{ marginLeft: "8px", minWidth: "100px" }}
             onClick={() => {
               if (selectedMode === "add") {
+                const trimmedConditionNumber = normalizeConditionNumber(conditionNumber);
+                if (trimmedConditionNumber && !isValidConditionNumber(trimmedConditionNumber)) {
+                  setConditionNumberFormatError(true);
+                  return;
+                }
                 handleCreateNewCondition({
-                  condition_number: Number(conditionNumber) || undefined,
+                  condition_number: trimmedConditionNumber || undefined,
                   condition_name: conditionName,
                   condition_type: ConditionType.ADD
                 });
