@@ -338,59 +338,82 @@ def _copy_attributes(conn, where, params, condition_id, **owner):
         })
 
 
-def _linked_keys(conn, condition_ids):
-    """What identifies the plans, IEM terms and reports on these conditions, as _copy_linked_records skips them."""
-    if not condition_ids:
-        return frozenset()
-    ids = {'ids': tuple(condition_ids)}
-    keys = {('management_plans', r['name']) for r in _rows(
-        conn, 'SELECT name FROM condition.management_plans WHERE condition_id IN :ids', **ids)}
-    keys |= {('iem_terms', r['name']) for r in _rows(
-        conn, 'SELECT name FROM condition.iem_terms WHERE condition_id IN :ids', **ids)}
-    keys |= {('reports', r['report_type'], r['name']) for r in _rows(
-        conn, 'SELECT report_type, name FROM condition.reports WHERE condition_id IN :ids', **ids)}
-    return frozenset(keys)
+# A plan, IEM terms or report on a source row. key is what the app's amend flow keeps when it
+# copies the record onto an amendment row: (name) or, for reports, (report_type, name).
+Linked = namedtuple('Linked', 'table id key condition_number')
 
 
-def _copy_linked_records(conn, source_id, group_id, skip=frozenset()):
-    """Copy a condition's plans, IEM terms and reports to a group version, all unconfirmed.
+def _linked_records(conn, condition):
+    """Plans, IEM terms and reports on a source row."""
+    params = {'id': condition['id']}
+    number = condition['condition_number']
+    plans = _rows(conn, 'SELECT id, name FROM condition.management_plans WHERE condition_id = :id ORDER BY id',
+                  **params)
+    terms = _rows(conn, 'SELECT id, name FROM condition.iem_terms WHERE condition_id = :id ORDER BY id', **params)
+    reports = _rows(conn, 'SELECT id, report_type, name FROM condition.reports WHERE condition_id = :id ORDER BY id',
+                    **params)
+    return ([Linked('management_plans', p['id'], (p['name'],), number) for p in plans]
+            + [Linked('iem_terms', t['id'], (t['name'],), number) for t in terms]
+            + [Linked('reports', r['id'], (r['report_type'], r['name']), number) for r in reports])
+
+
+def _carry(records, new, replaced_plans):
+    """Linked records of an amended group version.
+
+    The app's amend flow copies the live row's plans, IEM terms and reports onto the amendment
+    row, where staff may edit them. So an amendment row's record replaces the carried record of
+    the same condition number, table and key; any other record of the amendment row is added.
+    replaced_plans gets old plan id -> new plan id, for report links still pointing at the old one.
+    """
+    result, taken = list(records), set()
+    for record in new:
+        match = next((i for i, old in enumerate(result) if i not in taken and old.table == record.table
+                      and old.key == record.key and old.condition_number == record.condition_number), None)
+        if match is None:
+            result.append(record)
+            taken.add(len(result) - 1)
+            continue
+        if record.table == 'management_plans':
+            replaced_plans[result[match].id] = record.id
+        result[match] = record
+        taken.add(match)
+    return result
+
+
+def _current_plan(plan_id, replaced_plans):
+    while plan_id in replaced_plans:
+        plan_id = replaced_plans[plan_id]
+    return plan_id
+
+
+def _copy_linked_records(conn, records, group_id, replaced_plans):
+    """Copy plans, IEM terms and reports onto a group version, all unconfirmed.
 
     Condition-level attributes (no plan, no IEM terms) are not copied: the group's
     submission requirements are the plans and reports, and the business adds any
     others on the group (ticket section 4).
-
-    skip holds _linked_keys of records the group version already has. A skipped plan's
-    report links go to the group's plan of that name.
     """
     plan_ids = {}
-    for plan in _rows(conn, 'SELECT * FROM condition.management_plans WHERE condition_id = :id ORDER BY id',
-                      id=source_id):
-        if ('management_plans', plan['name']) in skip:
-            plan_ids[plan['id']] = conn.execute(sa.text(
-                'SELECT id FROM condition.management_plans WHERE condition_id = :gid AND name IS NOT DISTINCT FROM '
-                ':name ORDER BY id LIMIT 1'), {'gid': group_id, 'name': plan['name']}).scalar()
-            continue
+    for record in [r for r in records if r.table == 'management_plans']:
+        (plan,) = _rows(conn, 'SELECT * FROM condition.management_plans WHERE id = :id', id=record.id)
         new_plan = _insert(conn, 'management_plans', {
             'condition_id': group_id, 'name': plan['name'], 'is_approved': False})
         plan_ids[plan['id']] = new_plan
         _copy_attributes(conn, 'management_plan_id = :pid', {'pid': plan['id']}, group_id,
                          management_plan_id=new_plan)
-    for terms in _rows(conn, 'SELECT * FROM condition.iem_terms WHERE condition_id = :id ORDER BY id',
-                       id=source_id):
-        if ('iem_terms', terms['name']) in skip:
-            continue
+    for record in [r for r in records if r.table == 'iem_terms']:
+        (terms,) = _rows(conn, 'SELECT * FROM condition.iem_terms WHERE id = :id', id=record.id)
         new_terms = _insert(conn, 'iem_terms', {
             'condition_id': group_id, 'name': terms['name'], 'is_approved': False})
         _copy_attributes(conn, 'iem_terms_id = :tid', {'tid': terms['id']}, group_id, iem_terms_id=new_terms)
-    for report in _rows(conn, 'SELECT * FROM condition.reports WHERE condition_id = :id ORDER BY id',
-                        id=source_id):
-        if ('reports', report['report_type'], report['name']) in skip:
-            continue
+    for record in [r for r in records if r.table == 'reports']:
+        (report,) = _rows(conn, 'SELECT * FROM condition.reports WHERE id = :id', id=record.id)
         new_report = _insert(conn, 'reports', {
             'condition_id': group_id, 'report_type': report['report_type'], 'name': report['name'],
             'recipients': report['recipients']})
         for submission in _rows(conn, 'SELECT * FROM condition.report_submissions WHERE report_id = :id '
                                       'ORDER BY id', id=report['id']):
+            linked = submission['linked_management_plan_id']
             _insert(conn, 'report_submissions', {
                 'report_id': new_report,
                 'phase': submission['phase'],
@@ -399,10 +422,9 @@ def _copy_linked_records(conn, source_id, group_id, skip=frozenset()):
                 'condition_subsection': submission['condition_subsection'],
                 'report_submission_type': submission['report_submission_type'],
                 'is_approved': False,
-                'linked_management_plan_id': plan_ids.get(submission['linked_management_plan_id']),
+                'linked_management_plan_id': plan_ids.get(_current_plan(linked, replaced_plans)),
                 'report_title': submission['report_title'],
             })
-
 
 
 def _sources(children, by_id):
@@ -418,9 +440,10 @@ def _build_base(conn, document_id, rows, top_subs, by_id):
         sources = _sources(group.children, by_id)
         group_id = _insert_group(conn, letter, sources, document_id, None, effective_from=_earliest(sources))
         _insert_children(conn, letter, group.children, group_id)
-        for source in sources:
-            _copy_linked_records(conn, source['id'], group_id)
-        state[letter] = {'id': group_id, 'children': {c.number: c for c in group.children}}
+        records = [record for source in sources for record in _linked_records(conn, source)]
+        _copy_linked_records(conn, records, group_id, {})
+        state[letter] = {'id': group_id, 'children': {c.number: c for c in group.children},
+                         'records': records, 'replaced_plans': {}}
     return state
 
 
@@ -443,20 +466,18 @@ def _apply_amendment(conn, document_id, amended_document_id, rows, data, state):
         group_id = _insert_group(conn, letter, _sources(ordered, by_id), document_id, amended_document_id,
                                  effective_from=_earliest(_sources(changed, by_id)), carried=previous)
         _insert_children(conn, letter, ordered, group_id)
-        _copy_linked_records(conn, current['id'], group_id)
-        for source in _sources(changed, by_id):
-            # The app's amend flow copies the original's plans, IEM terms and reports onto the
-            # amendment row. The group already carries those, so add only the amendment's own.
-            replaced = [current['children'][c.number].source_condition_id for c in changed
-                        if c.source_condition_id == source['id'] and c.number in current['children']]
-            _copy_linked_records(conn, source['id'], group_id, skip=_linked_keys(conn, replaced))
+        replaced_plans = current['replaced_plans']
+        new = [record for source in _sources(changed, by_id) for record in _linked_records(conn, source)]
+        records = _carry(current['records'], new, replaced_plans)
+        _copy_linked_records(conn, records, group_id, replaced_plans)
         conn.execute(
             sa.text('UPDATE condition.conditions SET is_active = false, '
                     'effective_to = coalesce((SELECT effective_from FROM condition.conditions WHERE id = :new), '
                     'now()) WHERE id = :old'),
             {'new': group_id, 'old': current['id']},
         )
-        state[letter] = {'id': group_id, 'children': children}
+        state[letter] = {'id': group_id, 'children': children, 'records': records,
+                         'replaced_plans': replaced_plans}
 
 
 def _check_nothing_else_depends(conn, condition_ids):

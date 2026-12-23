@@ -436,28 +436,125 @@ def test_plans_on_changed_amendment_rows_are_copied(mig, seeded):
     assert [p["name"] for p in plans] == ["Station Plan", "Water Plan"]
 
 
+def _names(conn, table, condition_id):
+    return sorted(r["name"] for r in _rows(conn, f"SELECT name FROM condition.{table} WHERE condition_id = :id",
+                                           id=condition_id))
+
+
 def test_amend_copies_of_carried_records_are_not_doubled(mig, seeded):
-    """The app's amend flow copies the original's plans and reports onto the amendment row; carry them once."""
+    """The app's amend flow copies the live row's plans, IEM terms and reports onto the amendment row; carry them once.
+
+    #2 copies the base G1-G2's plan, IEM terms and report and adds its own Snow Report; #5's G1 row copies
+    all of #2's, Snow Report included.
+    """
     conn, ids = seeded
     _insert(conn, "reports", condition_id=ids["G1-G2"], report_type="annual", name="Water Report")
-    copied_plan = _plan(conn, ids["G1-G2@2"], "Water Plan")
-    _insert(conn, "reports", condition_id=ids["G1-G2@2"], report_type="annual", name="Water Report")
-    snow = _insert(conn, "reports", condition_id=ids["G1-G2@2"], report_type="annual", name="Snow Report")
-    _insert(conn, "report_submissions", report_id=snow, phase="Operations", frequency="Annual",
-            report_title="Snow", linked_management_plan_id=copied_plan)
+    _insert(conn, "iem_terms", condition_id=ids["G1-G2"], name="Water IEM", is_approved=True)
+    for row in ["G1-G2@2", "G1@5"]:
+        copied_plan = _plan(conn, ids[row], "Water Plan")
+        _insert(conn, "reports", condition_id=ids[row], report_type="annual", name="Water Report")
+        _insert(conn, "iem_terms", condition_id=ids[row], name="Water IEM", is_approved=True)
+        snow = _insert(conn, "reports", condition_id=ids[row], report_type="annual", name="Snow Report")
+        _insert(conn, "report_submissions", report_id=snow, phase="Operations", frequency="Annual",
+                report_title="Snow", linked_management_plan_id=copied_plan)
     mig.apply_merge(conn, DOC)
     for version in _versions(conn, "G"):
-        plans = _rows(conn, "SELECT id, name FROM condition.management_plans WHERE condition_id = :id", id=version["id"])
-        assert [p["name"] for p in plans] == ["Water Plan"]
-        reports = _rows(conn, "SELECT name FROM condition.reports WHERE condition_id = :id ORDER BY name",
-                        id=version["id"])
+        assert _names(conn, "management_plans", version["id"]) == ["Water Plan"]
+        assert _names(conn, "iem_terms", version["id"]) == ["Water IEM"]
         expected = ["Water Report"] if version["amended_document_id"] is None else ["Snow Report", "Water Report"]
-        assert [r["name"] for r in reports] == expected
-    amd2 = _version(conn, "G", AMD2)
-    (link,) = _rows(conn, "SELECT s.linked_management_plan_id AS plan FROM condition.report_submissions s "
-                          "JOIN condition.reports r ON r.id = s.report_id WHERE r.condition_id = :id", id=amd2["id"])
-    (plan,) = _rows(conn, "SELECT id FROM condition.management_plans WHERE condition_id = :id", id=amd2["id"])
-    assert link["plan"] == plan["id"]
+        assert _names(conn, "reports", version["id"]) == expected
+    for amendment in [AMD2, AMD5]:
+        version = _version(conn, "G", amendment)
+        (link,) = _rows(conn, "SELECT s.linked_management_plan_id AS plan FROM condition.report_submissions s "
+                              "JOIN condition.reports r ON r.id = s.report_id WHERE r.condition_id = :id",
+                        id=version["id"])
+        (plan,) = _rows(conn, "SELECT id FROM condition.management_plans WHERE condition_id = :id", id=version["id"])
+        assert link["plan"] == plan["id"]
+
+
+def test_amendment_edits_to_copied_records_win(mig, seeded):
+    """What staff changed on the amendment's copy of a plan or report is what the amended group version has."""
+    conn, ids = seeded
+    base_report = _insert(conn, "reports", condition_id=ids["G1-G2"], report_type="annual", name="Water Report")
+    _insert(conn, "report_submissions", report_id=base_report, phase="Operations", frequency="Annual",
+            report_title="Water")
+    plan = _plan(conn, ids["G1-G2@2"], "Water Plan")
+    conn.execute(text("UPDATE condition.condition_attributes SET attribute_value = 'Water Plan v2' "
+                      "WHERE management_plan_id = :id"), {"id": plan})
+    report = _insert(conn, "reports", condition_id=ids["G1-G2@2"], report_type="annual", name="Water Report")
+    _insert(conn, "report_submissions", report_id=report, phase="Operations", frequency="Quarterly",
+            report_title="Water")
+    mig.apply_merge(conn, DOC)
+
+    def values(version):
+        attrs = _rows(conn, "SELECT a.attribute_value AS v FROM condition.condition_attributes a "
+                            "JOIN condition.management_plans p ON p.id = a.management_plan_id "
+                            "WHERE p.condition_id = :id", id=version["id"])
+        subs = _rows(conn, "SELECT s.frequency AS f FROM condition.report_submissions s "
+                           "JOIN condition.reports r ON r.id = s.report_id WHERE r.condition_id = :id",
+                     id=version["id"])
+        return [a["v"] for a in attrs], [s["f"] for s in subs]
+
+    assert values(_version(conn, "G")) == (["Water Plan"], ["Annual"])
+    assert values(_version(conn, "G", AMD2)) == (["Water Plan v2"], ["Quarterly"])
+    assert values(_version(conn, "G", AMD5)) == (["Water Plan v2"], ["Quarterly"])
+
+
+def test_same_named_plans_of_other_commitments_stay_separate(mig, seeded):
+    """C1 and C2 each have a Wildlife Management Plan; amending C2 replaces only C2's."""
+    conn, ids = seeded
+    (c1_plan,) = _rows(conn, "SELECT id FROM condition.management_plans WHERE condition_id = :id", id=ids["C1"])
+    _insert(conn, "condition_attributes", condition_id=ids["C1"], attribute_key_id=7, attribute_value="c1",
+            management_plan_id=c1_plan["id"])
+    ids["C2"] = _condition(conn, "C2 - Wildlife & Terrestrial Resources", "29")
+    _subcondition(conn, ids["C2"], "Second wildlife plan")
+    _plan(conn, ids["C2"], "Wildlife Management Plan")
+    ids["C2@5"] = _condition(conn, "C2 - Wildlife & Terrestrial Resources", "29", amended_document_id=AMD5,
+                             condition_type="AMEND")
+    _subcondition(conn, ids["C2@5"], "Second wildlife plan v5")
+    c2_copy = _plan(conn, ids["C2@5"], "Wildlife Management Plan")
+    _insert(conn, "condition_attributes", condition_id=ids["C2@5"], attribute_key_id=7, attribute_value="v5",
+            management_plan_id=c2_copy)
+    mig.apply_merge(conn, DOC)
+    version = _version(conn, "C", AMD5)
+    assert _names(conn, "management_plans", version["id"]) == ["Wildlife Management Plan"] * 2
+    tags = _rows(conn, "SELECT a.attribute_value AS v FROM condition.management_plans p "
+                       "JOIN condition.condition_attributes a ON a.management_plan_id = p.id "
+                       "WHERE p.condition_id = :id AND a.attribute_key_id = 7 ORDER BY a.attribute_value",
+                 id=version["id"])
+    assert [t["v"] for t in tags] == ["c1", "v5"]
+
+
+def test_carried_reports_link_to_the_amended_plan(mig, seeded):
+    """A report the amendment did not copy keeps its link, now to the amendment's version of the plan."""
+    conn, ids = seeded
+    (base_plan,) = _rows(conn, "SELECT id FROM condition.management_plans WHERE condition_id = :id", id=ids["G1-G2"])
+    report = _insert(conn, "reports", condition_id=ids["G1-G2"], report_type="annual", name="Water Report")
+    _insert(conn, "report_submissions", report_id=report, phase="Operations", frequency="Annual",
+            report_title="Water", linked_management_plan_id=base_plan["id"])
+    _plan(conn, ids["G1-G2@2"], "Water Plan")
+    mig.apply_merge(conn, DOC)
+    for amendment in [None, AMD2, AMD5]:
+        version = _version(conn, "G", amendment)
+        (link,) = _rows(conn, "SELECT s.linked_management_plan_id AS plan FROM condition.report_submissions s "
+                              "JOIN condition.reports r ON r.id = s.report_id WHERE r.condition_id = :id",
+                        id=version["id"])
+        (plan,) = _rows(conn, "SELECT id FROM condition.management_plans WHERE condition_id = :id", id=version["id"])
+        assert link["plan"] == plan["id"]
+
+
+def test_each_copy_replaces_one_carried_record(mig, seeded):
+    """Two unnamed reports of the same type on a row, both copied by the amendment: both are replaced."""
+    conn, ids = seeded
+    for row, frequency in [("G1-G2", "Annual"), ("G1-G2@2", "Quarterly")]:
+        for _ in range(2):
+            report = _insert(conn, "reports", condition_id=ids[row], report_type="annual")
+            _insert(conn, "report_submissions", report_id=report, phase="Operations", frequency=frequency,
+                    report_title="Water")
+    mig.apply_merge(conn, DOC)
+    subs = _rows(conn, "SELECT s.frequency AS f FROM condition.report_submissions s JOIN condition.reports r "
+                       "ON r.id = s.report_id WHERE r.condition_id = :id", id=_version(conn, "G", AMD2)["id"])
+    assert [s["f"] for s in subs] == ["Quarterly", "Quarterly"]
 
 
 def test_amended_versions_dated_from_their_changes(mig, seeded):
