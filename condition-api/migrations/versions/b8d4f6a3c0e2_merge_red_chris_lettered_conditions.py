@@ -338,16 +338,38 @@ def _copy_attributes(conn, where, params, condition_id, **owner):
         })
 
 
-def _copy_linked_records(conn, source_id, group_id):
+def _linked_keys(conn, condition_ids):
+    """What identifies the plans, IEM terms and reports on these conditions, as _copy_linked_records skips them."""
+    if not condition_ids:
+        return frozenset()
+    ids = {'ids': tuple(condition_ids)}
+    keys = {('management_plans', r['name']) for r in _rows(
+        conn, 'SELECT name FROM condition.management_plans WHERE condition_id IN :ids', **ids)}
+    keys |= {('iem_terms', r['name']) for r in _rows(
+        conn, 'SELECT name FROM condition.iem_terms WHERE condition_id IN :ids', **ids)}
+    keys |= {('reports', r['report_type'], r['name']) for r in _rows(
+        conn, 'SELECT report_type, name FROM condition.reports WHERE condition_id IN :ids', **ids)}
+    return frozenset(keys)
+
+
+def _copy_linked_records(conn, source_id, group_id, skip=frozenset()):
     """Copy a condition's plans, IEM terms and reports to a group version, all unconfirmed.
 
     Condition-level attributes (no plan, no IEM terms) are not copied: the group's
     submission requirements are the plans and reports, and the business adds any
     others on the group (ticket section 4).
+
+    skip holds _linked_keys of records the group version already has. A skipped plan's
+    report links go to the group's plan of that name.
     """
     plan_ids = {}
     for plan in _rows(conn, 'SELECT * FROM condition.management_plans WHERE condition_id = :id ORDER BY id',
                       id=source_id):
+        if ('management_plans', plan['name']) in skip:
+            plan_ids[plan['id']] = conn.execute(sa.text(
+                'SELECT id FROM condition.management_plans WHERE condition_id = :gid AND name IS NOT DISTINCT FROM '
+                ':name ORDER BY id LIMIT 1'), {'gid': group_id, 'name': plan['name']}).scalar()
+            continue
         new_plan = _insert(conn, 'management_plans', {
             'condition_id': group_id, 'name': plan['name'], 'is_approved': False})
         plan_ids[plan['id']] = new_plan
@@ -355,11 +377,15 @@ def _copy_linked_records(conn, source_id, group_id):
                          management_plan_id=new_plan)
     for terms in _rows(conn, 'SELECT * FROM condition.iem_terms WHERE condition_id = :id ORDER BY id',
                        id=source_id):
+        if ('iem_terms', terms['name']) in skip:
+            continue
         new_terms = _insert(conn, 'iem_terms', {
             'condition_id': group_id, 'name': terms['name'], 'is_approved': False})
         _copy_attributes(conn, 'iem_terms_id = :tid', {'tid': terms['id']}, group_id, iem_terms_id=new_terms)
     for report in _rows(conn, 'SELECT * FROM condition.reports WHERE condition_id = :id ORDER BY id',
                         id=source_id):
+        if ('reports', report['report_type'], report['name']) in skip:
+            continue
         new_report = _insert(conn, 'reports', {
             'condition_id': group_id, 'report_type': report['report_type'], 'name': report['name'],
             'recipients': report['recipients']})
@@ -419,7 +445,11 @@ def _apply_amendment(conn, document_id, amended_document_id, rows, data, state):
         _insert_children(conn, letter, ordered, group_id)
         _copy_linked_records(conn, current['id'], group_id)
         for source in _sources(changed, by_id):
-            _copy_linked_records(conn, source['id'], group_id)
+            # The app's amend flow copies the original's plans, IEM terms and reports onto the
+            # amendment row. The group already carries those, so add only the amendment's own.
+            replaced = [current['children'][c.number].source_condition_id for c in changed
+                        if c.source_condition_id == source['id'] and c.number in current['children']]
+            _copy_linked_records(conn, source['id'], group_id, skip=_linked_keys(conn, replaced))
         conn.execute(
             sa.text('UPDATE condition.conditions SET is_active = false, '
                     'effective_to = coalesce((SELECT effective_from FROM condition.conditions WHERE id = :new), '

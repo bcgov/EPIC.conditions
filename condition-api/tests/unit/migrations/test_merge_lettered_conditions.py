@@ -436,6 +436,30 @@ def test_plans_on_changed_amendment_rows_are_copied(mig, seeded):
     assert [p["name"] for p in plans] == ["Station Plan", "Water Plan"]
 
 
+def test_amend_copies_of_carried_records_are_not_doubled(mig, seeded):
+    """The app's amend flow copies the original's plans and reports onto the amendment row; carry them once."""
+    conn, ids = seeded
+    _insert(conn, "reports", condition_id=ids["G1-G2"], report_type="annual", name="Water Report")
+    copied_plan = _plan(conn, ids["G1-G2@2"], "Water Plan")
+    _insert(conn, "reports", condition_id=ids["G1-G2@2"], report_type="annual", name="Water Report")
+    snow = _insert(conn, "reports", condition_id=ids["G1-G2@2"], report_type="annual", name="Snow Report")
+    _insert(conn, "report_submissions", report_id=snow, phase="Operations", frequency="Annual",
+            report_title="Snow", linked_management_plan_id=copied_plan)
+    mig.apply_merge(conn, DOC)
+    for version in _versions(conn, "G"):
+        plans = _rows(conn, "SELECT id, name FROM condition.management_plans WHERE condition_id = :id", id=version["id"])
+        assert [p["name"] for p in plans] == ["Water Plan"]
+        reports = _rows(conn, "SELECT name FROM condition.reports WHERE condition_id = :id ORDER BY name",
+                        id=version["id"])
+        expected = ["Water Report"] if version["amended_document_id"] is None else ["Snow Report", "Water Report"]
+        assert [r["name"] for r in reports] == expected
+    amd2 = _version(conn, "G", AMD2)
+    (link,) = _rows(conn, "SELECT s.linked_management_plan_id AS plan FROM condition.report_submissions s "
+                          "JOIN condition.reports r ON r.id = s.report_id WHERE r.condition_id = :id", id=amd2["id"])
+    (plan,) = _rows(conn, "SELECT id FROM condition.management_plans WHERE condition_id = :id", id=amd2["id"])
+    assert link["plan"] == plan["id"]
+
+
 def test_amended_versions_dated_from_their_changes(mig, seeded):
     """A group version starts when its amendment's changes do; the version before it ends then."""
     conn, _ = seeded
@@ -518,6 +542,18 @@ def test_aborts_when_another_row_uses_an_old_plan(mig, seeded):
     (plan,) = _rows(conn, "SELECT id FROM condition.management_plans WHERE condition_id = :id", id=ids["D2"])
     _insert(conn, "condition_attributes", condition_id=ids["plain"], attribute_key_id=12,
             attribute_value="Pond Plan", management_plan_id=plan["id"])
+    with pytest.raises(mig.MergeError, match="use their plans"):
+        mig.apply_merge(conn, DOC)
+    assert not _versions(conn, "D")
+
+
+def test_aborts_when_another_rows_report_links_an_old_plan(mig, seeded):
+    """A report outside the old conditions linked to one of their plans would lose the link, so the merge refuses."""
+    conn, ids = seeded
+    (plan,) = _rows(conn, "SELECT id FROM condition.management_plans WHERE condition_id = :id", id=ids["D2"])
+    report = _insert(conn, "reports", condition_id=ids["plain"], report_type="annual", name="Plain Report")
+    _insert(conn, "report_submissions", report_id=report, phase="Operations", frequency="Annual",
+            report_title="Plain", linked_management_plan_id=plan["id"])
     with pytest.raises(mig.MergeError, match="use their plans"):
         mig.apply_merge(conn, DOC)
     assert not _versions(conn, "D")
