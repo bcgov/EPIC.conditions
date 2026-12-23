@@ -1012,21 +1012,6 @@ class ConditionService:
             )
         )
 
-        latest_amendment_subquery = (
-            db.session.query(
-                Document.document_id.label("document_id"),
-                condition_number_column_key(Condition.condition_number).label("condition_number_key"),
-                func.max(Amendment.date_issued).label("latest_amendment_date"),
-            )
-            .select_from(Project)
-            .join(Document, Document.project_id == Project.project_id)
-            .join(Condition, Condition.document_id == Document.document_id)
-            .join(Amendment, Amendment.amended_document_id == Condition.amended_document_id)
-            .filter(filter_condition)
-            .group_by(Document.document_id, condition_number_column_key(Condition.condition_number))
-            .subquery()
-        )
-
         if user_is_internal:
             if latest_amendment_only:
                 ranked = (
@@ -1085,9 +1070,10 @@ class ConditionService:
                 Document.id,
                 Document.document_id,
                 DocumentCategory.category_name,
+                # Each row's own amendment, not the latest one sharing its number:
+                # two amendments can each add a condition "1".
                 case(
-                    (latest_amendment_subquery.c.latest_amendment_date.isnot(None),
-                     extract("year", latest_amendment_subquery.c.latest_amendment_date)),
+                    (Amendment.date_issued.isnot(None), extract("year", Amendment.date_issued)),
                     else_=extract("year", Document.date_issued),
                 ).label("year_issued"),
                 Condition.id.label("condition_id"),
@@ -1123,14 +1109,6 @@ class ConditionService:
             .join(DocumentCategory, DocumentCategory.id == Document.document_category_id)
             .join(Condition, Condition.document_id == Document.document_id)
             .outerjoin(Amendment, Amendment.amended_document_id == Condition.amended_document_id)
-            .outerjoin(
-                latest_amendment_subquery,
-                and_(
-                    condition_number_column_key(Condition.condition_number)
-                    == latest_amendment_subquery.c.condition_number_key,
-                    Document.document_id == latest_amendment_subquery.c.document_id,
-                ),
-            )
             .filter(filter_condition)
             .filter(Condition.is_active.is_(True))
         )

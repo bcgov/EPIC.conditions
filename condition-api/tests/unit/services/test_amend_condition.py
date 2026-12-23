@@ -297,6 +297,38 @@ def test_amending_does_not_copy_attributes_from_another_project(session, amend_s
     assert session.query(Report).filter_by(condition_id=new_id).count() == 0
 
 
+def _new_amendment(session, certificate, name, year):
+    amendment = factory_amendment_model(certificate)
+    amendment.amendment_name = name
+    amendment.date_issued = datetime(year, 1, 1)
+    session.commit()
+    return amendment
+
+
+def _amendment_condition(session, amendment, number, name, **fields):
+    """Add a condition entered on an amendment (stored under the parent document)."""
+    condition = _condition(session, amendment.document, number, name)
+    condition.amended_document_id = amendment.amended_document_id
+    for key, value in fields.items():
+        setattr(condition, key, value)
+    session.commit()
+    return condition
+
+
+@pytest.mark.parametrize("latest_amendment_only", [False, True])
+def test_consolidated_year_is_each_conditions_own_amendment(session, amend_setup, latest_amendment_only):
+    """Two amendments that each add a Condition 1 keep their own years (Red Chris #5 and #6)."""
+    s = amend_setup
+    later = _new_amendment(session, s["certificate"], "Amendment 2", 2024)
+    first_1 = _amendment_condition(session, s["amendment"], "1", "First amendment condition")
+    later_1 = _amendment_condition(session, later, "1", "Later amendment condition")
+
+    conditions = _consolidated_by_id(s["project"], latest_amendment_only)
+
+    assert conditions[first_1.id]["year_issued"] == 2022
+    assert conditions[later_1.id]["year_issued"] == 2024
+
+
 def _confirm_information_and_requirements(condition_id):
     """Confirm the condition's information (topic tags) and requirements, as the condition page does."""
     for data in ({"is_topic_tags_approved": True}, {"is_approved": True}):
