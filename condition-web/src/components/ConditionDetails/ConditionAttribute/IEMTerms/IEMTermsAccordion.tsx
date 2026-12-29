@@ -189,8 +189,8 @@ const IEMTermsAccordion: React.FC<Props> = ({
     attributes.id,
     condition.condition_id,
     {
-      onSuccess: () => notify.success("IEM Terms name updated successfully"),
-      onError: () => notify.error("Failed to update IEM Terms name"),
+      onSuccess: () => notify.success("IEM Terms of Engagement name updated successfully"),
+      onError: () => notify.error("Failed to update IEM Terms of Engagement name"),
     }
   );
 
@@ -288,7 +288,7 @@ const IEMTermsAccordion: React.FC<Props> = ({
 
       afterSuccess?.();
     } catch {
-      notify.error("Failed to update IEM Terms.");
+      notify.error("Failed to update IEM Terms of Engagement.");
     }
   };
 
