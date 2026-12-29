@@ -64,6 +64,7 @@ class Condition(BaseModel):
 
     @holding_document_id.expression
     def holding_document_id(cls):  # noqa: N805  # pylint: disable=no-self-argument
+        """SQL form of holding_document_id, for use in queries."""
         return func.coalesce(cls.amended_document_id, cls.correction_order_id, cls.document_id)
 
     @hybrid_property
@@ -73,6 +74,7 @@ class Condition(BaseModel):
 
     @listing_document_id.expression
     def listing_document_id(cls):  # noqa: N805  # pylint: disable=no-self-argument
+        """SQL form of listing_document_id, for use in queries."""
         return func.coalesce(cls.correction_order_id, cls.document_id)
 
     @hybrid_property
@@ -82,6 +84,7 @@ class Condition(BaseModel):
 
     @is_original.expression
     def is_original(cls):  # noqa: N805  # pylint: disable=no-self-argument
+        """SQL form of is_original, for use in queries."""
         return and_(cls.amended_document_id.is_(None), cls.correction_order_id.is_(None))
 
     @classmethod

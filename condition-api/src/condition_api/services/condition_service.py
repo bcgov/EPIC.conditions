@@ -975,7 +975,7 @@ class ConditionService:
     def _get_condition_data(condition_id):
         return db.session.query(
             Condition.id,
-            Condition.listing_document_id.label("listing_document_id"),
+            Condition.listing_document_id.label("listing_document_id"),  # pylint: disable=no-member
             Condition.amended_document_id,
             Condition.condition_name,
             Condition.condition_number,
@@ -1180,7 +1180,7 @@ class ConditionService:
                 Condition.requires_management_plan,
                 Condition.requires_iem_terms,
                 Condition.condition_type,
-                Condition.holding_document_id.label("effective_document_id"),
+                Condition.holding_document_id.label("effective_document_id"),  # pylint: disable=no-member
                 Document.document_label,
                 Amendment.amendment_name
             )
