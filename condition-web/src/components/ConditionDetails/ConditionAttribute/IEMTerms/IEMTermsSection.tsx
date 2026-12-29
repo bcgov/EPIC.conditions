@@ -14,8 +14,8 @@ const IEMTermsSection = memo(({ condition, setCondition }: IEMTermsSectionProps)
   const iemTermsList = condition?.condition_attributes?.iem_terms || [];
 
   const { mutateAsync: removeIEMTerms } = useRemoveIEMTerms(condition.condition_id, {
-    onSuccess: () => notify.success("IEM Terms deleted"),
-    onError: () => notify.error("Failed to delete IEM Terms"),
+    onSuccess: () => notify.success("IEM Terms of Engagement deleted"),
+    onError: () => notify.error("Failed to delete IEM Terms of Engagement"),
   });
 
   const handleDeleteTerms = async (termsId: string) => {
