@@ -88,6 +88,9 @@ export default function ConditionTable({
         ? [...conditions].sort(getComparator(order, orderBy as keyof ConditionModel))
         : conditions;
 
+    const showAmendedIn =
+        documentTypeId !== DocumentTypes.Amendment && documentTypeId !== DocumentTypes.CorrectionOrder;
+
     return (
         <TableContainer component={Box} sx={{ height: "100%", overflow: 'auto' }}>
             <Table sx={{ tableLayout: "auto", border: 0 }} aria-label="condition table">
@@ -99,7 +102,7 @@ export default function ConditionTable({
                         }}
                     >
                     <TableRow>
-                        {documentTypeId !== DocumentTypes.Amendment && (
+                        {showAmendedIn && (
                             <StyledTableHeadCell align="left">
                                 <TableSortLabel
                                     active={orderBy === "amendment_names"}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BCDesignTokens } from "epic.theme";
 import { ConditionModel } from "@/models/Condition";
+import { CorrectedDocumentModel } from "@/models/Document";
 import { Box, Button, Grid, styled, Stack, TextField, Typography } from "@mui/material";
 import { ContentBoxSkeleton } from "../Shared/ContentBox/ContentBoxSkeleton";
 import { ContentBox } from "../Shared/ContentBox";
@@ -15,6 +16,7 @@ import { notify } from "@/components/Shared/Snackbar/snackbarStore";
 import { useNavigate } from "@tanstack/react-router";
 import { DocumentTypes } from "@/utils/enums"
 import { ConditionModal } from "./CreateConditionModal";
+import { CorrectsLinks } from "../Documents/CorrectsLinks";
 import LoadingButton from "../Shared/Buttons/LoadingButton";
 import ConditionFilters from "@/components/Filters/ConditionFilters";
 import { useConditionFilters } from "@/components/Filters/conditionFilterStore";
@@ -38,6 +40,7 @@ type ConditionsParam = {
   documentLabel: string;
   documentId: string;
   documentTypeId: number;
+  corrects?: CorrectedDocumentModel[];
   onDocumentLabelChange: (newLabel: string) => void;
 };
 
@@ -49,9 +52,11 @@ export const Conditions = ({
   documentLabel,
   documentId,
   documentTypeId,
+  corrects,
   onDocumentLabelChange
 }: ConditionsParam) => {
   const navigate = useNavigate();
+  const isCorrectionOrder = documentTypeId === DocumentTypes.CorrectionOrder;
   const canManage = useHasAllowedRoles([KeycloakRoles.MANAGE_CONDITIONS]);
   const [hasAmendments, setHasAmendments] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -105,8 +110,8 @@ export const Conditions = ({
 
   const handleOpenCreateNewCondition = async () => {
     setLoading(true);
-    // Directly navigate to the 'Create Condition' page if the condition is not being added to an amendment.
-    if (documentTypeId !== DocumentTypes.Amendment) {
+    // Only amendments and Correction Orders use the modal.
+    if (documentTypeId !== DocumentTypes.Amendment && !isCorrectionOrder) {
       navigate({
         to: `/conditions/create/project/${projectId}/document/${documentId}`,
       });
@@ -207,7 +212,7 @@ export const Conditions = ({
                 )}
               </Grid>
             </Grid>
-            <Grid container direction="row" px={2} pb={3} wrap="wrap">
+            <Grid container direction="row" px={2} pb={isCorrectionOrder ? 1 : 3} wrap="wrap">
               <Grid
                 item
                 sx={{
@@ -311,6 +316,11 @@ export const Conditions = ({
                 </Box>
               </Grid>
             </Grid>
+            {isCorrectionOrder && (
+              <Typography px={2} pb={2} data-testid="corrects">
+                Corrects: <CorrectsLinks projectId={projectId} corrects={corrects} />
+              </Typography>
+            )}
             <Grid container direction="row" p={1} px={2} pb={3}>
               <ConditionTable
                 conditions={filteredConditions || []}
@@ -328,6 +338,7 @@ export const Conditions = ({
         onClose={handleCloseCreateNewCondition}
         projectId={projectId}
         documentId={documentId}
+        documentTypeId={documentTypeId}
       />
     </Grid>
   );

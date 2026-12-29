@@ -37,6 +37,7 @@ type ConditionModalProps = {
   onClose: () => void;
   projectId: string;
   documentId: string;
+  documentTypeId: number;
 };
 
 type Subcondition = {
@@ -44,8 +45,9 @@ type Subcondition = {
   subconditions?: Subcondition[];
 };
 
-export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, projectId, documentId }) => {
+export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, projectId, documentId, documentTypeId }) => {
   const navigate = useNavigate();
+  const isCorrectionOrder = documentTypeId === DocumentTypes.CorrectionOrder;
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | "">("");
   const [selectedConditionId, setSelectedConditionId] = useState<number | null>(null);
   const [loadCondition, setLoadCondition] = useState(false);
@@ -56,10 +58,11 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
   const [conditionConflictError, setConditionConflictError] = useState(false);
   const [conditionNumberFormatError, setConditionNumberFormatError] = useState(false);
 
-  const { mutateAsync: createCondition } = useCreateCondition(projectId, documentId, selectedMode === "add");
+  const { mutateAsync: createCondition, isPending: isCreating } = useCreateCondition(projectId, documentId, selectedMode === "add");
 
   const { data: documentData, isPending: isDocumentsLoading } = useGetDocumentsByProject(
-    true, projectId, documentId, DocumentTypes.Amendment.toString());
+    true, projectId, documentId,
+    (isCorrectionOrder ? DocumentTypes.CorrectionOrder : DocumentTypes.Amendment).toString());
 
   const { data: documentConditions, isPending: isConditionsLoading } = useGetConditions(loadCondition, true, projectId, selectedDocumentId, true);
 
@@ -91,6 +94,9 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
         setConditionConflictError(true);
       } else if (isConditionNumberFormatError(error)) {
         setConditionNumberFormatError(true);
+      } else if (isCorrectionOrder && err.response?.status === HTTP_STATUS_CODES.BAD_REQUEST) {
+        // For example, the condition was already replaced.
+        notify.error(err.response.data?.message || "Failed to create condition");
       } else {
         notify.error("Failed to create condition");
       }
@@ -157,7 +163,7 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
             value={selectedMode}
             onChange={(e) => setSelectedMode(e.target.value as "amend" | "add")}
           >
-            <FormControlLabel value="amend" control={<Radio />} label="Amend Existing Condition" />
+            <FormControlLabel value="amend" control={<Radio />} label={isCorrectionOrder ? "Correct Existing Condition" : "Amend Existing Condition"} />
             <FormControlLabel value="add" control={<Radio />} label="Add New Condition" />
           </RadioGroup>
         </Box>
@@ -165,7 +171,9 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
         {selectedMode === "amend" && (
           <Box display="flex" justifyContent="space-between" alignItems="center" padding={"14px"}>
             <Stack direction={"column"} sx={{ width: "100%" }}>
-              <Typography variant="body1" marginBottom={"2px"}>Select from Existing Document</Typography>
+              <Typography variant="body1" marginBottom={"2px"}>
+                {isCorrectionOrder ? "Which document is this correcting?" : "Select from Existing Document"}
+              </Typography>
               <Autocomplete
                 id="condition-selector"
                 options={(documentData || []) as DocumentModel[]}
@@ -173,6 +181,8 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
                   <TextField {...params} label=" " InputLabelProps={{ shrink: false }} fullWidth />
                 )}
                 getOptionLabel={(document: DocumentModel) => document.document_label}
+                getOptionKey={(document: DocumentModel) => document.document_id}
+                groupBy={isCorrectionOrder ? (document: DocumentModel) => document.document_category : undefined}
                 onChange={(_e, document: DocumentModel | null) => {
                   setSelectedDocumentId(document?.document_id || "");
                   setSelectedConditionId(null);
@@ -227,7 +237,9 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
                     marginTop: "-20px",
                   }}
                 >
-                  This condition has already been added/amended within this document.
+                  {isCorrectionOrder
+                    ? "This condition has already been corrected in this Correction Order."
+                    : "This condition has already been added/amended within this document."}
                 </Box>
               ) }
                 </Box>
@@ -360,6 +372,7 @@ export const ConditionModal: FC<ConditionModalProps> = ({ open, onClose, project
           <Button
             variant="contained"
             sx={{ marginLeft: "8px", minWidth: "100px" }}
+            disabled={isCreating}
             onClick={() => {
               if (selectedMode === "add") {
                 const trimmedConditionNumber = normalizeConditionNumber(conditionNumber);

@@ -33,6 +33,13 @@ class DocumentTypeSchema(Schema):
     categories = fields.List(fields.Nested(DocumentCategorySchema), data_key="categories")
 
 
+class CorrectsSchema(Schema):
+    """A document or amendment that a Correction Order corrects."""
+
+    document_id = fields.Str(data_key="document_id")
+    document_label = fields.Str(data_key="document_label")
+
+
 class DocumentSchema(Schema):
     """Documents schema."""
 
@@ -59,6 +66,8 @@ class DocumentSchema(Schema):
     is_active = fields.Bool(data_key="is_active")
     project_name = fields.Str(data_key="project_name")
     type = fields.Str(data_key="type")
+    # Correction Orders only; derived, so read-only
+    corrects = fields.List(fields.Nested(CorrectsSchema), data_key="corrects", dump_only=True)
 
     # Each document can have multiple conditions
     conditions = fields.List(fields.Nested(ConditionSchema), data_key="conditions")

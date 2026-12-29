@@ -3,6 +3,7 @@ import logging
 from datetime import datetime
 
 from flask import current_app
+from marshmallow import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import selectinload
 
@@ -11,8 +12,10 @@ from condition_api.models.document import Document
 from condition_api.models.document_type_category import DocumentTypeCategory
 from condition_api.models.extraction_request import ExtractionRequest
 from condition_api.models.project import Project
+from condition_api.services.correction_order_service import CorrectionOrderService
 from condition_api.services.extraction_import_service import load_extracted_data
 from condition_api.services.staff_user_service import StaffUserService
+from condition_api.utils.enums import DocumentType
 from condition_api.utils.token_info import TokenInfo
 
 logger = logging.getLogger(__name__)
@@ -45,12 +48,25 @@ class ExtractionRequestService:
         return row.document_category_id if row else None
 
     @staticmethod
+    def _check_document_type_change(document_id, document_type_id):
+        """Refuse to change a document with conditions to or from a Correction Order."""
+        if not document_id or not document_type_id:
+            return
+        document = db.session.query(Document).filter_by(document_id=document_id).first()
+        if document:
+            CorrectionOrderService.check_type_change(document, document_type_id)
+
+    @staticmethod
     def create(data: dict) -> ExtractionRequest:
         """Create a new extraction request with status pending.
 
         The document and project remain inactive until extraction is successfully
         imported or the user completes manual entry.
         """
+        if data.get('document_type_id') == DocumentType.CorrectionOrder:
+            raise ValidationError("Correction Orders cannot be extracted.", "document_type_id")
+        ExtractionRequestService._check_document_type_change(data.get('document_id'), data.get('document_type_id'))
+
         current_staff_user = ExtractionRequestService._get_current_staff_user()
 
         request = ExtractionRequest(
@@ -181,7 +197,9 @@ class ExtractionRequestService:
             if req.document_id:
                 document = db.session.query(Document).filter_by(document_id=req.document_id).first()
                 if document:
-                    if req.document_type_id:
+                    # Staff chose Correction Order during manual entry: keep it.
+                    is_correction_order = document.document_type_id == DocumentType.CorrectionOrder
+                    if req.document_type_id and not is_correction_order:
                         document.document_type_id = req.document_type_id
                         document.document_category_id = ExtractionRequestService._resolve_document_category_id(
                             req.document_type_id
@@ -255,6 +273,7 @@ class ExtractionRequestService:
             raise ValueError("Request must be completed to import")
         if not req.document_id:
             raise ValueError("Request must reference an existing document to import")
+        ExtractionRequestService._check_document_type_change(req.document_id, req.document_type_id)
 
         try:
             current_staff_user = ExtractionRequestService._get_current_staff_user()

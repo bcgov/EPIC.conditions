@@ -49,7 +49,7 @@ class ExtractionRequestsResource(Resource):
             data = ExtractionRequestSchema().load(API.payload)
             result = ExtractionRequestService.create(data)
             return ExtractionRequestSchema().dump(result), HTTPStatus.CREATED
-        except ValidationError as err:
+        except (ValidationError, ValueError) as err:
             return {"message": str(err)}, HTTPStatus.BAD_REQUEST
 
 

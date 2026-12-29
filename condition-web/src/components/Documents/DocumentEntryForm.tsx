@@ -21,6 +21,7 @@ import { DocumentType, DocumentTypeModel } from "@/models/Document";
 import { ProjectModel } from "@/models/Project";
 import { DocumentTypes } from "@/utils/enums";
 import { useCreateDocument, useGetDocumentsByProject, useUpdateDocumentDetails } from "@/hooks/api/useDocuments";
+import { QUERY_KEY } from "@/hooks/api/constants";
 import { useCreateAmendment } from "@/hooks/api/useAmendments";
 import { useManualEntryExtractionRequest } from "@/hooks/api/useExtractionRequests";
 import { CreateAmendmentModel } from "@/models/Amendment";
@@ -152,9 +153,14 @@ export const DocumentEntryForm = ({
         restrictToCategoryId
     );
 
+    // Correction Orders can't be amended.
+    const amendableDocuments = ((documentData || []) as DocumentModel[]).filter(
+        (document) => document.document_type_id !== DocumentTypes.CorrectionOrder
+    );
+
     useEffect(() => {
         if (formState.selectedDocumentType !== DocumentTypes.Amendment || isDocumentsLoading) return;
-        const docs = (documentData || []) as DocumentModel[];
+        const docs = amendableDocuments;
         if (docs.length === 1) {
             updateFormState({
                 selectedDocumentId: docs[0].document_record_id,
@@ -212,6 +218,7 @@ export const DocumentEntryForm = ({
         const isAmendment =
             formState.selectedDocumentType === DocumentTypes.Amendment &&
             formState.selectedDocumentId;
+        const isCorrectionOrder = formState.selectedDocumentType === DocumentTypes.CorrectionOrder;
 
         // Manual entry replacing a failed extraction reuses the original document record.
         const isManualEntryUpdate = !isAmendment && !!transferData?.documentId;
@@ -236,7 +243,7 @@ export const DocumentEntryForm = ({
                 document_type_id: formState.selectedDocumentType,
                 document_category_id: resolvedCategoryId,
                 date_issued: formattedDateIssued,
-                is_latest_amendment_added: formState.isLatestAmendment,
+                ...(isCorrectionOrder ? {} : { is_latest_amendment_added: formState.isLatestAmendment }),
                 is_active: true,
             };
 
@@ -248,6 +255,9 @@ export const DocumentEntryForm = ({
                     : await createDocument(payload as CreateDocumentModel);
 
             queryClient.invalidateQueries({ queryKey: ["projects"] });
+            const projectId = formState.selectedProject?.project_id;
+            queryClient.invalidateQueries({ queryKey: [QUERY_KEY.PROJECTDOCUMENT, projectId] });
+            queryClient.invalidateQueries({ queryKey: [QUERY_KEY.DOCUMENT, projectId] });
 
             if (transferData?.extractionRequestId) {
                 await rejectExtractionRequest(transferData.extractionRequestId);
@@ -366,12 +376,12 @@ export const DocumentEntryForm = ({
                 {/* Amended Document Selector — only shown when multiple documents exist */}
                 {formState.selectedDocumentType === DocumentTypes.Amendment &&
                     !isDocumentsLoading &&
-                    ((documentData || []) as DocumentModel[]).length > 1 && (
+                    amendableDocuments.length > 1 && (
                         <>
                             <Typography variant="body1">Document being amended</Typography>
                             <Autocomplete
                                 id="document-selector"
-                                options={(documentData || []) as DocumentModel[]}
+                                options={amendableDocuments}
                                 renderInput={(params) => (
                                     <TextField
                                         {...params}
@@ -400,6 +410,7 @@ export const DocumentEntryForm = ({
 
                 {formState.selectedDocumentType !== DocumentTypes.Amendment &&
                     formState.selectedDocumentType !== DocumentTypes.OtherOrder &&
+                    formState.selectedDocumentType !== DocumentTypes.CorrectionOrder &&
                     formState.selectedDocumentType !== null && (
                         <>
                             <Typography variant="body1">
@@ -605,6 +616,11 @@ export const DocumentEntryForm = ({
                         sx={{ marginLeft: "8px", minWidth: "100px" }}
                         onClick={handleSubmit}
                         loading={loading}
+                        // An amendment needs a document to amend.
+                        disabled={
+                            formState.selectedDocumentType === DocumentTypes.Amendment &&
+                            !formState.selectedDocumentId
+                        }
                     >
                         Add
                     </LoadingButton>

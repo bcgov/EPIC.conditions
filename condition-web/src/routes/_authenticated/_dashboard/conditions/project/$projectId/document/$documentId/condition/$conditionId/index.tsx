@@ -4,6 +4,7 @@ import { PageGrid } from "@/components/Shared/PageGrid";
 import { Grid } from "@mui/material";
 import { createFileRoute, Navigate, useParams } from "@tanstack/react-router";
 import { useGetConditionDetails } from "@/hooks/api/useConditions";
+import { useGetDocumentDetails } from "@/hooks/api/useDocuments";
 import { ConditionDetails, ConditionDetailsSkeleton } from "@/components/ConditionDetails";
 import { notify } from "@/components/Shared/Snackbar/snackbarStore";
 import { useBreadCrumb } from "@/components/Shared/layout/SideNav/breadCrumbStore";
@@ -30,11 +31,21 @@ function ConditionPage() {
     isError: isConditionsError
   } = useGetConditionDetails(projectId, documentId, conditionId);
 
+  // isLoadingError: a failed background refetch keeps the page.
+  const {
+    data: documentDetails,
+    isPending: isDocumentDetailsLoading,
+    isLoadingError: isDocumentDetailsError
+  } = useGetDocumentDetails(documentId);
+
   useEffect(() => {
     if (isConditionsError) {
       notify.error("Failed to load condition");
     }
-  }, [isConditionsError]);
+    if (isDocumentDetailsError) {
+      notify.error("Failed to load document details");
+    }
+  }, [isConditionsError, isDocumentDetailsError]);
 
   const { setBreadcrumbs, isFromConsolidated } = useBreadCrumb();
 
@@ -59,12 +70,12 @@ function ConditionPage() {
     }
   }, [projectId, documentId, conditionDetails, setBreadcrumbs, isFromConsolidated]);
 
-  if (isConditionsError) return <Navigate to="/error" />;
+  if (isConditionsError || isDocumentDetailsError) return <Navigate to="/error" />;
 
   return (
     <PageGrid>
       <Grid item xs={12}>
-        <If condition={isConditionsLoading}>
+        <If condition={isConditionsLoading || isDocumentDetailsLoading}>
           <Then>
             <ConditionDetailsSkeleton />
           </Then>
@@ -73,6 +84,7 @@ function ConditionPage() {
               initialCondition={conditionDetails}
               projectId={projectId || ""}
               documentId={documentId || ""}
+              documentTypeId={documentDetails?.document_type_id}
               conditionId={conditionId || 0}
             />
           </Else>

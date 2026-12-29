@@ -21,11 +21,13 @@ import {
     isValidConditionNumber,
     normalizeConditionNumber,
 } from "@/utils/conditionNumber";
+import { DocumentTypes } from "@/utils/enums";
 
 type ConditionHeaderProps = {
     conditionId: number;
     projectName: string;
     documentLabel: string;
+    documentTypeId?: number;
     condition: ConditionModel;
     setCondition: React.Dispatch<React.SetStateAction<ConditionModel>>;
 };
@@ -34,6 +36,7 @@ const ConditionHeader = ({
     conditionId,
     projectName,
     documentLabel,
+    documentTypeId,
     condition,
     setCondition
 }: ConditionHeaderProps) => {
@@ -407,7 +410,9 @@ const ConditionHeader = ({
                   }}
                 >
                   {isAmendCondition
-                    ? "The condition number cannot be changed because this condition is amending an existing condition."
+                    ? `The condition number cannot be changed because this condition is ${
+                        documentTypeId === DocumentTypes.CorrectionOrder ? "correcting" : "amending"
+                      } an existing condition.`
                     : "This condition number already exists. Please enter a new one."}
                 </Box>
               )}

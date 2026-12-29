@@ -23,10 +23,11 @@ function ConditionPage() {
   const projectId = String(projectIdParam);
   const documentId = String(documentIdParam);
 
+  // isLoadingError: a failed background refetch keeps the page.
   const {
     data: documentDetails,
     isPending: isDocumentDetailsLoading,
-    isError: isDocumentDetailsError
+    isLoadingError: isDocumentDetailsError
   } = useGetDocumentDetails(documentId);
 
   const {
@@ -89,6 +90,8 @@ function ConditionPage() {
     <PageGrid>
       <Grid item xs={12}>
         <Conditions
+          // Reset edits when a Corrects link opens another document.
+          key={documentId}
           projectName={documentDetails?.project_name || ""}
           projectId={projectId}
           documentCategory={documentDetails?.document_category || ""}
@@ -96,6 +99,7 @@ function ConditionPage() {
           documentId={documentId}
           conditions={documentConditions?.conditions}
           documentTypeId={documentDetails?.document_type_id}
+          corrects={documentDetails?.corrects}
           onDocumentLabelChange={handleDocumentLabelChange}
         />
       </Grid>

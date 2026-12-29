@@ -25,7 +25,8 @@ from sqlalchemy import and_, case, extract, func, not_
 from sqlalchemy.orm import aliased
 
 from condition_api.config import _Config
-from condition_api.exceptions import ConditionNumberExistsError, ConditionNumberExistsInProjectError
+from condition_api.exceptions import (
+    ConditionHasCorrectionError, ConditionNumberExistsError, ConditionNumberExistsInProjectError)
 from condition_api.models.amendment import Amendment
 from condition_api.models.attribute_key import AttributeKey
 from condition_api.models.condition import Condition
@@ -43,9 +44,12 @@ from condition_api.models.subcondition import Subcondition
 from condition_api.schemas.condition import ConsolidatedConditionSchema, ProjectDocumentConditionSchema
 from condition_api.services.condition_approval_service import ConditionApprovalService
 from condition_api.services.condition_attribute_service import ConditionAttributeService
+from condition_api.services.correction_history import AppliedOrder, CorrectionHistory, join_names, latest_name
 from condition_api.utils.condition_number import (
     condition_number_column_key, condition_number_key, condition_number_sort_key)
-from condition_api.utils.enums import AttributeKeys, ConditionType, IEMTermsConfig
+from condition_api.utils.enums import AttributeKeys, ConditionType
+from condition_api.utils.enums import DocumentType as DocumentTypeEnum
+from condition_api.utils.enums import IEMTermsConfig
 
 ENABLE_NEW_SUBMIT_FLOW = _Config.ENABLE_NEW_SUBMIT_FLOW
 
@@ -184,7 +188,7 @@ class ConditionService:
                 (
                     (amendments.amended_document_id == base_document_info.amended_document_id)
                     if is_amendment
-                    else (documents.document_id == document_id and conditions.amended_document_id is None)
+                    else documents.document_id == document_id
                 )
             )
             .filter(
@@ -220,6 +224,7 @@ class ConditionService:
         condition_data = sorted(condition_data, key=lambda row: condition_number_sort_key(row.condition_number))
 
         conditions_map = {}
+        correction_history = CorrectionHistory(project_id)
 
         # Compute the rolled-up 3-state status for every condition in one batch.
         # row.is_approved is already the combined approval boolean (is_approved AND
@@ -245,7 +250,8 @@ class ConditionService:
                 "is_standard_condition": row.is_standard_condition,
                 "topic_tags": row.topic_tags,
                 "subtopic_tags": row.subtopic_tags,
-                "amendment_names": row.amendment_names,
+                "amendment_names": join_names(
+                    row.amendment_names, correction_history.orders_after(cond_id, document_id)),
                 "year_issued": row.year_issued,
                 "condition_attributes": [],
                 "subconditions": []
@@ -273,10 +279,7 @@ class ConditionService:
             date_issued_query = extract("year", amendments.date_issued).label("year_issued")
             base_table = amendments
         else:
-            condition_join = and_(
-                documents.document_id == conditions.document_id,
-                conditions.amended_document_id.is_(None)
-            )
+            condition_join = documents.document_id == conditions.holding_document_id
             document_label_query = documents.document_label
             date_issued_query = extract("year", documents.date_issued).label("year_issued")
             base_table = documents
@@ -386,7 +389,15 @@ class ConditionService:
 
         condition_number = conditions_data.get("condition_number")
 
-        if check_condition_exists:
+        if (
+            condition.source_condition_id
+            and "condition_number" in conditions_data
+            and condition_number_key(condition_number) != condition_number_key(condition.condition_number)
+        ):
+            raise ValueError("The number of a corrected condition can't be changed.")
+
+        # One order can correct two conditions that share a number.
+        if check_condition_exists and not condition.source_condition_id:
             ConditionService._check_duplicate_condition_number(condition, condition_id, condition_number)
 
         if check_condition_over_project:
@@ -430,20 +441,20 @@ class ConditionService:
 
     @staticmethod
     def _check_duplicate_condition_number(condition, condition_id, condition_number):
-        # Check if the same condition number exists in the same document or amendment
+        # Check if the number exists in the same document, amendment or Correction Order
         query = db.session.query(Condition.condition_number).filter(
             Condition.id != condition_id
         )
 
-        if condition.amended_document_id is None:
+        if condition.is_original:
             query = query.filter(
                 Condition.document_id == condition.document_id,
-                Condition.amended_document_id.is_(None),
+                Condition.is_original,
             )
         else:
-            # One amendment can amend same-numbered conditions from different documents.
+            # One amendment can replace same-numbered conditions from different documents.
             query = query.filter(
-                Condition.amended_document_id == condition.amended_document_id,
+                Condition.holding_document_id == condition.holding_document_id,
                 Condition.document_id == condition.document_id,
             )
 
@@ -453,11 +464,15 @@ class ConditionService:
 
     @staticmethod
     def _check_condition_conflict_in_project(condition, condition_number):
+        # A correction always shares its source's number.
+        if condition.source_condition_id:
+            return
+
         query = db.session.query(
             Condition.condition_number, Condition.project_id, Condition.document_id, Condition.condition_name
         ).filter(
             Condition.project_id == condition.project_id,
-            Condition.amended_document_id.is_(None),
+            Condition.is_original,
         )
 
         condition_map = {
@@ -496,7 +511,7 @@ class ConditionService:
         existing = db.session.query(Condition).filter(
             Condition.document_id == condition.document_id,
             condition_number_column_key(Condition.condition_number) == condition_number_key(condition_number),
-            Condition.amended_document_id.is_(None)
+            Condition.is_original
         ).first()
 
         if existing:
@@ -595,23 +610,134 @@ class ConditionService:
                     condition_id, subcond_data["subconditions"], parent_id=subcondition_id)
 
     @staticmethod
-    def _get_source_condition(project_id, conditions_data):
-        """Return the condition the user picked to amend, if it is in this project.
+    def _get_source_condition(project_id, conditions_data, lock=False):
+        """Return the condition the user picked to amend or correct, if it is in this project.
 
         The 'Amend Existing Condition' modal posts the selected condition, id included.
         It may come from any parent document in the project or a preceding amendment,
         so it is looked up by id rather than by number within the amendment's parent.
+
+        With lock, a simultaneous request for the same condition waits for the first.
         """
         try:
             source_condition_id = int(conditions_data.get("condition_id"))
         except (ValueError, TypeError):
             return None
 
+        query = db.session.query(Condition).filter(
+            Condition.id == source_condition_id, Condition.project_id == project_id)
+        if lock:
+            query = query.with_for_update().populate_existing()
+        return query.first()
+
+    @staticmethod
+    def _is_correction_order(document_id):
+        """Return True when the document is a Correction Order."""
+        return db.session.query(Document.id).filter(
+            Document.document_id == document_id,
+            Document.document_type_id == DocumentTypeEnum.CorrectionOrder
+        ).first() is not None
+
+    @staticmethod
+    def _active_conditions_with_number(document_id, condition_number):
+        """Return a document's live conditions with this number, ignoring case."""
         return (
             db.session.query(Condition)
-            .filter(Condition.id == source_condition_id, Condition.project_id == project_id)
-            .first()
+            .filter(
+                Condition.document_id == document_id,
+                condition_number_column_key(Condition.condition_number) == condition_number_key(condition_number),
+                Condition.is_active.is_(True)
+            )
+            .all()
         )
+
+    @staticmethod
+    def _switch_off(conditions):
+        """Mark conditions as no longer in effect."""
+        for condition in conditions:
+            condition.is_active = False
+            condition.effective_to = datetime.utcnow()
+            db.session.add(condition)
+
+    @staticmethod
+    def _resolve_amendment_target(amended_document_id, parent_id, source_condition,
+                                  conditions_data, allow_duplicate_condition):
+        """Switch off what an amendment supersedes and return the new condition's link fields."""
+        condition_number = conditions_data.get("condition_number")
+
+        if source_condition:
+            # Amending a selected condition: the amendment's condition belongs to the
+            # document the selected condition came from, which may not be the
+            # amendment's parent document.
+            document_id = source_condition.document_id
+        else:
+            document_id = db.session.query(Document.document_id).filter(Document.id == parent_id).first()[0]
+
+        target = {
+            "document_id": document_id,
+            "amended_document_id": amended_document_id,
+            "condition_number": condition_number,
+        }
+
+        # Active conditions this amendment supersedes: those with the same number
+        # in the source document, which includes the selected condition.
+        superseded = ConditionService._active_conditions_with_number(document_id, condition_number)
+        if source_condition and source_condition.is_active and source_condition not in superseded:
+            superseded.append(source_condition)
+
+        ConditionService._check_duplicate_condition_number(Condition(**target), None, condition_number)
+
+        if not allow_duplicate_condition:
+            ConditionService._switch_off(superseded)
+        return target
+
+    @staticmethod
+    def _resolve_correction_target(correction_order_id, source_condition):
+        """Switch off the source only, as numbers can repeat, and return the correction's link fields."""
+        if not source_condition:
+            raise ValueError("The condition to correct was not found in this project.")
+        if source_condition.correction_order_id == correction_order_id:
+            raise ValueError("This condition is already in this Correction Order.")
+
+        # Checked first, so a repeated submit is a 409.
+        already_corrected = db.session.query(Condition.id).filter(
+            Condition.correction_order_id == correction_order_id,
+            Condition.source_condition_id == source_condition.id
+        ).first() is not None
+        if already_corrected:
+            raise ConditionNumberExistsError("This condition has already been corrected in this Correction Order.")
+        if not source_condition.is_active:
+            raise ValueError(
+                "This condition has already been replaced. Refresh the page and choose the current version.")
+
+        ConditionService._switch_off([source_condition])
+        return {
+            "document_id": source_condition.document_id,
+            "correction_order_id": correction_order_id,
+            "source_condition_id": source_condition.id,
+            "condition_number": source_condition.condition_number,
+        }
+
+    @staticmethod
+    def _resolve_order_addition_target(correction_order_id, conditions_data):
+        """Return the link fields of a condition that a Correction Order adds."""
+        condition_number = conditions_data.get("condition_number")
+        target = {
+            "document_id": correction_order_id,
+            "correction_order_id": correction_order_id,
+            "condition_number": condition_number,
+        }
+        ConditionService._check_duplicate_condition_number(Condition(**target), None, condition_number)
+        return target
+
+    @staticmethod
+    def _resolve_main_document_target(document_id, conditions_data):
+        """Return the link fields of a condition added to a main document."""
+        condition_number = conditions_data.get("condition_number")
+        target = {"document_id": document_id, "condition_number": condition_number}
+        if condition_number:
+            ConditionService._check_duplicate_condition_number(Condition(**target), None, condition_number)
+        return target
 
     @staticmethod
     def create_condition(project_id, document_id, conditions_data,
@@ -622,87 +748,31 @@ class ConditionService:
             .filter(Amendment.amended_document_id == document_id)
             .first()
         )
-
-        amended_document_id = document_id if amendment else None
-        source_condition = ConditionService._get_source_condition(project_id, conditions_data)
+        is_correction_order = not amendment and ConditionService._is_correction_order(document_id)
+        is_correction = is_correction_order and conditions_data.get("condition_type") == ConditionType.AMEND
+        source_condition = ConditionService._get_source_condition(project_id, conditions_data, lock=is_correction)
 
         if amendment:
-            if source_condition:
-                # Amending a selected condition: the amendment's condition belongs to the
-                # document the selected condition came from, which may not be the
-                # amendment's parent document.
-                final_document_id = source_condition.document_id
-            else:
-                document = (
-                    db.session.query(Document.document_id)
-                    .filter(Document.id == amendment[0])
-                    .first()
-                )
-                final_document_id = document[0]
-
-            # Active conditions this amendment supersedes: those with the same number
-            # in the source document, which includes the selected condition. A7 and a7 are
-            # the same number; 7 and A7 are not.
-            existing_conditions = (
-                db.session.query(Condition)
-                .filter(
-                    Condition.document_id == final_document_id,
-                    condition_number_column_key(Condition.condition_number)
-                    == condition_number_key(conditions_data.get("condition_number")),
-                    Condition.is_active.is_(True)
-                )
-                .all()
-            )
-            if source_condition and source_condition.is_active and source_condition not in existing_conditions:
-                existing_conditions.append(source_condition)
-
-            ConditionService._check_duplicate_condition_number(
-                condition=Condition(
-                    document_id=final_document_id,
-                    amended_document_id=amended_document_id
-                ),
-                condition_id=None,  # None since we are creating a new one
-                condition_number=conditions_data.get("condition_number")
-            )
-
-            # If it exists, update is_active to False
-            if existing_conditions and not allow_duplicate_condition:
-                for condition in existing_conditions:
-                    condition.is_active = False
-                    condition.effective_to = datetime.utcnow()
-                    db.session.add(condition)
+            target = ConditionService._resolve_amendment_target(
+                document_id, amendment.document_id, source_condition, conditions_data, allow_duplicate_condition)
+        elif is_correction:
+            target = ConditionService._resolve_correction_target(document_id, source_condition)
+        elif is_correction_order:
+            source_condition = None
+            target = ConditionService._resolve_order_addition_target(document_id, conditions_data)
         else:
-            final_document_id = document_id
-            # Check for duplicate condition number within the same document
-            condition_number = conditions_data.get("condition_number")
-            if condition_number:
-                ConditionService._check_duplicate_condition_number(
-                    condition=Condition(
-                        document_id=final_document_id,
-                        amended_document_id=None
-                    ),
-                    condition_id=None,
-                    condition_number=condition_number
-                )
+            target = ConditionService._resolve_main_document_target(document_id, conditions_data)
 
         # Check for condition number conflict across the project
-        condition_number = conditions_data.get("condition_number")
-        if check_condition_over_project and condition_number:
-            temp_condition = Condition(
-                document_id=final_document_id,
-                amended_document_id=amended_document_id,
-                project_id=project_id
-            )
+        if check_condition_over_project and target["condition_number"]:
             ConditionService._check_condition_conflict_in_project(
-                temp_condition, condition_number)
+                Condition(project_id=project_id, **target), target["condition_number"])
 
         new_condition = Condition(
-            document_id=final_document_id,
-            amended_document_id=amended_document_id,
+            **target,
             project_id=project_id,
             is_approved=False,
             condition_name=conditions_data.get("condition_name"),
-            condition_number=conditions_data.get("condition_number"),
             condition_text=conditions_data.get("condition_text"),
             is_standard_condition=conditions_data.get("is_standard_condition"),
             topic_tags=conditions_data.get("topic_tags"),
@@ -864,7 +934,7 @@ class ConditionService:
             )
             .outerjoin(Document, Project.project_id == Document.project_id)
             .outerjoin(DocumentCategory, DocumentCategory.id == Document.document_category_id)
-            .filter(Document.document_id == condition_data.document_id)
+            .filter(Document.document_id == condition_data.listing_document_id)
             .first()
         )
 
@@ -905,7 +975,7 @@ class ConditionService:
     def _get_condition_data(condition_id):
         return db.session.query(
             Condition.id,
-            Condition.document_id,
+            Condition.listing_document_id.label("listing_document_id"),
             Condition.amended_document_id,
             Condition.condition_name,
             Condition.condition_number,
@@ -935,7 +1005,7 @@ class ConditionService:
             document_label = amendment_data.document_label if amendment_data else None
             year_issued = amendment_data.year_issued if amendment_data else None
         else:
-            actual_document_id = condition_data.document_id
+            actual_document_id = condition_data.listing_document_id
             document_details = db.session.query(
                 Document.document_label,
                 extract("year", Document.date_issued).label("year_issued")
@@ -989,6 +1059,13 @@ class ConditionService:
     @staticmethod
     def delete_condition(condition_id):
         """Remove condition data."""
+        is_corrected = db.session.query(Condition.id).filter(
+            Condition.source_condition_id == condition_id
+        ).first() is not None
+        if is_corrected:
+            raise ConditionHasCorrectionError(
+                "This condition has been corrected by a Correction Order and can't be deleted.")
+
         query = db.session.query(Condition).filter(Condition.id == condition_id)
         query.delete()
         db.session.commit()
@@ -1019,11 +1096,13 @@ class ConditionService:
                         Document.document_id.label('document_id'),
                         condition_number_column_key(Condition.condition_number).label('condition_number_key'),
                         Amendment.amendment_name.label('amendment_name'),
+                        Amendment.date_issued.label('date_issued'),
+                        Condition.id.label('condition_id'),
                         func.row_number().over(
                             partition_by=[
                                 Document.document_id, condition_number_column_key(Condition.condition_number)
                             ],
-                            order_by=Amendment.date_issued.desc()
+                            order_by=[Amendment.date_issued.desc(), Condition.id.desc()]
                         ).label('rn')
                     )
                     .select_from(Project)
@@ -1040,6 +1119,8 @@ class ConditionService:
                         ranked.c.document_id,
                         ranked.c.condition_number_key,
                         ranked.c.amendment_name.label('amendment_names'),
+                        ranked.c.date_issued,
+                        ranked.c.condition_id,
                     )
                     .filter(ranked.c.rn == 1)
                     .subquery()
@@ -1064,17 +1145,18 @@ class ConditionService:
                     .subquery()
                 )
 
+        correction_orders = aliased(Document)
         query = (
             db.session.query(
                 Project.project_name,
                 Document.id,
                 Document.document_id,
                 DocumentCategory.category_name,
-                # Each row's own amendment, not the latest one sharing its number:
-                # two amendments can each add a condition "1".
-                case(
-                    (Amendment.date_issued.isnot(None), extract("year", Amendment.date_issued)),
-                    else_=extract("year", Document.date_issued),
+                # Each row's own amendment or Correction Order, not the latest one sharing
+                # its number: two amendments can each add a condition "1".
+                extract(
+                    "year",
+                    func.coalesce(Amendment.date_issued, correction_orders.date_issued, Document.date_issued)
                 ).label("year_issued"),
                 Condition.id.label("condition_id"),
                 Condition.condition_name,
@@ -1098,10 +1180,7 @@ class ConditionService:
                 Condition.requires_management_plan,
                 Condition.requires_iem_terms,
                 Condition.condition_type,
-                case(
-                    (Condition.amended_document_id.isnot(None), Condition.amended_document_id),
-                    else_=Condition.document_id,
-                ).label("effective_document_id"),
+                Condition.holding_document_id.label("effective_document_id"),
                 Document.document_label,
                 Amendment.amendment_name
             )
@@ -1109,12 +1188,18 @@ class ConditionService:
             .join(DocumentCategory, DocumentCategory.id == Document.document_category_id)
             .join(Condition, Condition.document_id == Document.document_id)
             .outerjoin(Amendment, Amendment.amended_document_id == Condition.amended_document_id)
+            .outerjoin(correction_orders, correction_orders.document_id == Condition.correction_order_id)
             .filter(filter_condition)
             .filter(Condition.is_active.is_(True))
         )
 
         if user_is_internal:
             query = query.add_columns(amendment_subquery.c.amendment_names.label("amendment_names"))
+            if latest_amendment_only:
+                query = query.add_columns(
+                    amendment_subquery.c.date_issued.label("latest_amendment_date"),
+                    amendment_subquery.c.condition_id.label("latest_amendment_condition_id"),
+                )
             query = query.outerjoin(
                 amendment_subquery,
                 and_(
@@ -1156,12 +1241,23 @@ class ConditionService:
             return []
 
         if user_is_internal:
-            return ConditionService._process_internal_conditions(condition_data)
+            return ConditionService._process_internal_conditions(
+                condition_data, CorrectionHistory(project_id), latest_amendment_only)
 
         return ConditionService._process_external_conditions(condition_data, include_condition_attributes)
 
     @staticmethod
-    def _process_internal_conditions(condition_data):
+    def _get_amended_in(row, correction_history, latest_amendment_only):
+        """Return the names of the orders behind a live condition, or only the latest."""
+        orders = correction_history.orders_behind(row.condition_id)
+        if not latest_amendment_only:
+            return join_names(row.amendment_names, orders)
+        amendment = AppliedOrder(
+            row.amendment_names, row.latest_amendment_date, row.latest_amendment_condition_id)
+        return latest_name(amendment, orders)
+
+    @staticmethod
+    def _process_internal_conditions(condition_data, correction_history, latest_amendment_only):
         """Process conditions for internal users."""
         conditions_map = {}
 
@@ -1180,7 +1276,8 @@ class ConditionService:
                 "status": statuses.get(row.condition_id),
                 "is_standard_condition": row.is_standard_condition,
                 "topic_tags": row.topic_tags,
-                "amendment_names": row.amendment_names,
+                "amendment_names": ConditionService._get_amended_in(
+                    row, correction_history, latest_amendment_only),
                 "year_issued": row.year_issued,
                 "effective_document_id": row.effective_document_id,
                 "source_document": row.amendment_name if row.amendment_name
@@ -1490,7 +1587,7 @@ class ConditionService:
             document_filter = amendments.amended_document_id == base_document_info.amended_document_id
             doc_entity = amendments
         else:
-            document_join = documents.document_id == conditions.document_id
+            document_join = documents.document_id == conditions.listing_document_id
             document_type_join = documents.document_type_id == document_types.id
             document_label_col = documents.document_label
             date_col = extract("year", documents.date_issued).label("year_issued")

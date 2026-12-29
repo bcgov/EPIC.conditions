@@ -27,6 +27,7 @@ class DocumentType(IntEnum):
     """Document type."""
 
     Amendment = 3
+    CorrectionOrder = 5
 
 
 class AttributeKeys(str, Enum):
@@ -78,7 +79,7 @@ class ManagementPlanConfig:
 
 
 class ConditionType(Enum):
-    """Condition Type — whether a condition is newly added or an amendment."""
+    """Condition Type — newly added, or replacing one (AMEND: by an amendment or Correction Order)."""
 
     ADD = "add"
     AMEND = "amend"

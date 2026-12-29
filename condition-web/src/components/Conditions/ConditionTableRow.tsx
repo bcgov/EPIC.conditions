@@ -38,6 +38,9 @@ export default function ConditionTableRow({
     });
   };
 
+  const showAmendedIn =
+    documentTypeId !== DocumentTypes.Amendment && documentTypeId !== DocumentTypes.CorrectionOrder;
+
   return (
     <>
       <TableRow
@@ -48,7 +51,7 @@ export default function ConditionTableRow({
           },
         }}
       >
-        {documentTypeId !== DocumentTypes.Amendment && (
+        {showAmendedIn && (
           <TableCell
             align="left"
             sx={{

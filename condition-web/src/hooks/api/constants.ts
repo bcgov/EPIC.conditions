@@ -37,8 +37,8 @@ export const QUERY_KEY = Object.freeze({
 // condition listing, consolidated conditions, documents) are invalidated only
 // for that project — a condition can only be mutated from within its own
 // project's pages, so other projects' cached data is unaffected and must not be
-// needlessly refetched. The projects landing is a single global list with no
-// per-project key, so it is always invalidated in full. Omitting `projectId`
+// needlessly refetched. The projects landing and the document details have no
+// per-project key, so they are always invalidated in full. Omitting `projectId`
 // falls back to invalidating every project (safe, but broader).
 export const invalidateConditionApprovalCaches = (
   queryClient: QueryClient,
@@ -59,6 +59,7 @@ export const invalidateConditionApprovalCaches = (
     });
   }
   queryClient.invalidateQueries({ queryKey: [QUERY_KEY.PROJECTS] });
+  queryClient.invalidateQueries({ queryKey: [QUERY_KEY.DOCUMENTDETAIL] });
 };
 
 export const HTTP_STATUS_CODES = {
