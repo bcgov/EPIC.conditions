@@ -64,7 +64,7 @@ export function AmendedInFilter({ conditions }: AmendedInFilterProps) {
                                         BCDesignTokens.typographyLineHeightsXxdense,
                                 }}
                             >
-                                Amended In
+                                Amended/Corrected In
                             </Typography>
                         );
                     }
@@ -92,7 +92,7 @@ export function AmendedInFilter({ conditions }: AmendedInFilterProps) {
                         variant="body2"
                         color={BCDesignTokens.typographyColorDisabled}
                     >
-                        Amended In
+                        Amended/Corrected In
                     </Typography>
                 </MenuItem>
 

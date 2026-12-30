@@ -20,7 +20,7 @@ TEMPLATE_DIR = os.path.join(os.path.dirname(condition_api.__file__), "templates"
 TEMPLATE_NAME = f"{TEMPLATE_KEY.lower()}.html"
 
 
-def _render(conditions):
+def _render(conditions, amendment_list=""):
     env = Environment(
         loader=FileSystemLoader(TEMPLATE_DIR),
         autoescape=select_autoescape(["html"]),
@@ -29,7 +29,7 @@ def _render(conditions):
         project_name="Test Project",
         generated_on="Tuesday, December 15, 2026",
         total_conditions=len(conditions),
-        amendment_list="",
+        amendment_list=amendment_list,
         all_approved=True,
         logo_url="",
         conditions=conditions,
@@ -120,3 +120,36 @@ def test_nested_levels_are_indented_inside_their_parent():
 
     # One nested container per parent that has children (level 1 and level 2).
     assert html.count('class="nested-subconditions"') == 2
+
+
+def _text(html):
+    """Return the visible text with tags removed and whitespace collapsed."""
+    return " ".join(re.sub(r"<[^>]+>", " ", html).replace("&nbsp;", " ").split())
+
+
+def test_corrected_condition_shows_the_order_after_the_label():
+    """A changed condition names its amendment or Correction Order; its source is unchanged."""
+    condition = {**_condition([]), "amendment_names": "Correction Order 1"}
+
+    text = _text(_render([condition]))
+
+    assert "Amended/Corrected Version: Correction Order 1" in text
+    assert "Source Document: Certificate" in text
+
+
+def test_new_condition_from_an_order_has_no_changed_label():
+    """A condition the order added shows the order as its source and nothing as changed."""
+    condition = {**_condition([]), "source_document": "Correction Order 1"}
+
+    text = _text(_render([condition]))
+
+    assert "Source Document: Correction Order 1" in text
+    assert "Corrected Version" not in text
+
+
+def test_lists_amendments_and_orders_under_one_label():
+    """The list at the top covers both, and is left out when the project has neither."""
+    text = _text(_render([], amendment_list="Amendment 1, Correction Order 1"))
+
+    assert "Included Amendments/Orders: Amendment 1, Correction Order 1" in text
+    assert "Included Amendments" not in _text(_render([]))

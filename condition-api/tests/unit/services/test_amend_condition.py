@@ -132,7 +132,7 @@ def test_amending_condition_from_other_document_deactivates_selected_condition(s
 
 
 def test_amended_in_shows_on_source_document_condition(session, amend_setup):
-    """Show 'Amended In' on the Other Order's Condition 5, not the Certificate's."""
+    """Show 'Amended/Corrected In' on the Other Order's Condition 5, not the Certificate's."""
     s = amend_setup
     _amend(s["project"], s["amendment"], s["other_5"])
 

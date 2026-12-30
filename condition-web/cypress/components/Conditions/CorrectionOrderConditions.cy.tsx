@@ -390,18 +390,19 @@ describe("Correction Order conditions", () => {
   });
 
   describe("conditions table", () => {
-    it("has no Amended In column on an order", () => {
+    it("has no Amended/Corrected In column on an order", () => {
       conditions[ORDER] = [condition(501, "5", "Example condition name", "AMEND")];
       openPage(documentPath(ORDER));
       cy.get("table tbody tr").should("have.length", 1);
-      cy.get("table thead").should("contain.text", "Condition Number").and("not.contain.text", "Amended In");
+      cy.get("table thead").should("contain.text", "Condition Number").and("not.contain.text", "Amended/Corrected In");
       // The first cell is the number, so the row dropped the column too.
       cy.get("table tbody td").first().should("have.text", "5");
     });
 
-    it("keeps the Amended In column on a certificate", () => {
+    it("labels the column and filter Amended/Corrected In on a certificate", () => {
       openPage(documentPath(CERTIFICATE));
-      cy.get("table thead").should("contain.text", "Amended In");
+      cy.get("table thead").should("contain.text", "Amended/Corrected In");
+      cy.contains('[role="combobox"]', "Amended/Corrected In").should("be.visible");
     });
   });
 

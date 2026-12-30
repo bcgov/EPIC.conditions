@@ -109,7 +109,7 @@ export default function ConditionTable({
                                     direction={orderBy === "amendment_names" ? order : "asc"}
                                     onClick={() => handleSort("amendment_names")}
                                 >
-                                    Amended In
+                                    Amended/Corrected In
                                 </TableSortLabel>
                             </StyledTableHeadCell>
                         )}
