@@ -14,7 +14,7 @@
 
 
 """Service for project management."""
-from sqlalchemy import String, and_, case, distinct, func, not_
+from sqlalchemy import String, and_, distinct, func, not_, or_
 from sqlalchemy.dialects.postgresql import ARRAY
 
 from condition_api.models.amendment import Amendment
@@ -92,10 +92,11 @@ class ProjectService:
     @staticmethod
     def check_project_conditions(project_id, document_category_id):
         """
-        Check all documents in the `documents` table for a specific project.
+        Return the status of a project's document category, as shown on the project page.
 
         :param project_id: ID of the project to check.
-        :return: None if any document has no conditions or invalid conditions, otherwise True.
+        :param document_category_id: ID of the document category to check.
+        :return: None if data entry is required, 1 if all confirmed, otherwise 0.
         """
         # Fetch all documents for the project
         documents = (
@@ -156,29 +157,32 @@ class ProjectService:
                 if amendment_condition_count == 0:
                     return None
 
-        all_approved = (
+        # An amended condition counts where its amendment is filed; its own document_id
+        # is the source condition's, which can be in another category.
+        conditions = (
             db.session.query(
-                func.min(
-                    case(
-                        (
-                            not_(
-                                and_(
-                                    Condition.is_approved.is_(True),
-                                    Condition.is_condition_attributes_approved.is_(True),
-                                    Condition.is_topic_tags_approved.is_(True)
-                                )
-                            ),  # If any of the conditions are not True
-                            0  # Not approved
-                        ),
-                        else_=1  # Approved
-                    )
-                ).label("all_approved"))
-            .join(Document, Document.document_id == Condition.document_id)
-            .filter(
+                Condition.id,
                 and_(
-                    Document.project_id == project_id,
-                    Document.document_category_id == document_category_id
+                    Condition.is_approved.is_(True),
+                    Condition.is_condition_attributes_approved.is_(True),
+                    Condition.is_topic_tags_approved.is_(True)
+                ).label("is_fully_approved")
+            )
+            .outerjoin(Amendment, Amendment.amended_document_id == Condition.amended_document_id)
+            .join(
+                Document,
+                or_(
+                    Document.id == Amendment.document_id,
+                    and_(
+                        Condition.amended_document_id.is_(None),
+                        Document.document_id == Condition.document_id
+                    )
                 )
+            )
+            .filter(
+                Document.project_id == project_id,
+                Document.document_category_id == document_category_id,
+                Document.is_active.is_(True)
             )
             .filter(
                 not_(
@@ -188,43 +192,14 @@ class ProjectService:
                     )
                 )
             )
-            .first()
+            .all()
         )
 
-        if all_approved is None:
+        # None shows as "Data Entry Required", which outranks approvals.
+        if ConditionApprovalService.condition_ids_needing_data_entry([row.id for row in conditions]):
             return None
 
-        # Roll "Data Entry Required" up to the project/category badge: if any valid
-        # condition in the category still has an unfilled required package, the whole
-        # category reads as Data Entry Required (null) regardless of approvals. Select
-        # only the condition ids so the data-entry check runs as a few set-based
-        # queries instead of loading every condition row.
-        category_condition_ids = [
-            row.id
-            for row in (
-                db.session.query(Condition.id)
-                .join(Document, Document.document_id == Condition.document_id)
-                .filter(
-                    and_(
-                        Document.project_id == project_id,
-                        Document.document_category_id == document_category_id
-                    )
-                )
-                .filter(
-                    not_(
-                        and_(
-                            Condition.condition_name.is_(None),
-                            Condition.condition_number.is_(None)
-                        )
-                    )
-                )
-                .all()
-            )
-        ]
-        if ConditionApprovalService.condition_ids_needing_data_entry(category_condition_ids):
-            return None
-
-        return all_approved[0]
+        return int(all(row.is_fully_approved for row in conditions))
 
     @staticmethod
     def get_projects_with_approved_conditions():
