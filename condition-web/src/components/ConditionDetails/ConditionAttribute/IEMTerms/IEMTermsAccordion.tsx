@@ -185,13 +185,9 @@ const IEMTermsAccordion: React.FC<Props> = ({
     );
   };
 
-  const { mutateAsync: updateTermsName, isPending: isUpdating } = usePatchIEMTerms(
+  const { mutateAsync: patchTerms, isPending: isUpdating } = usePatchIEMTerms(
     attributes.id,
-    condition.condition_id,
-    {
-      onSuccess: () => notify.success("IEM Terms of Engagement name updated successfully"),
-      onError: () => notify.error("Failed to update IEM Terms of Engagement name"),
-    }
+    condition.condition_id
   );
 
   useEffect(() => {
@@ -264,10 +260,12 @@ const IEMTermsAccordion: React.FC<Props> = ({
 
   const handleUpdateTerms = async (
     updates: Partial<{ name: string; is_approved: boolean }>,
+    messages: { success: string; failure: string },
     afterSuccess?: () => void
   ) => {
     try {
-      await updateTermsName(updates);
+      await patchTerms(updates);
+      notify.success(messages.success);
 
       setCondition((prev) => {
         const updatedTerms = prev.condition_attributes?.iem_terms?.map((terms) =>
@@ -288,7 +286,7 @@ const IEMTermsAccordion: React.FC<Props> = ({
 
       afterSuccess?.();
     } catch {
-      notify.error("Failed to update IEM Terms of Engagement.");
+      notify.error(messages.failure);
     }
   };
 
@@ -302,7 +300,14 @@ const IEMTermsAccordion: React.FC<Props> = ({
     }
     setTermsNameError(false);
     setConditionAttributeError(false);
-    handleUpdateTerms({ name: trimmedName }, () => setEditMode(false));
+    handleUpdateTerms(
+      { name: trimmedName },
+      {
+        success: "IEM Terms of Engagement name updated successfully",
+        failure: "Failed to update IEM Terms of Engagement name",
+      },
+      () => setEditMode(false)
+    );
     setIsEditingTermsName(false);
   };
 
@@ -355,7 +360,18 @@ const IEMTermsAccordion: React.FC<Props> = ({
     setConditionAttributeError(false);
 
     const currentApproval = attributes.is_approved;
-    await handleUpdateTerms({ is_approved: !currentApproval });
+    await handleUpdateTerms(
+      { is_approved: !currentApproval },
+      currentApproval
+        ? {
+            success: "IEM Terms of Engagement confirmation removed",
+            failure: "Failed to remove IEM Terms of Engagement confirmation",
+          }
+        : {
+            success: "IEM Terms of Engagement confirmed",
+            failure: "Failed to confirm IEM Terms of Engagement",
+          }
+    );
   };
 
   const handleSave = async (updatedAttribute: IndependentAttributeModel) => {
