@@ -117,6 +117,26 @@ def factory_document_model(project_id, document_type_id, document_category_id=No
     return document
 
 
+def factory_correction_order_model(project_id, label="Correction Order 1", year=2023):
+    """Correction Order — a document of the seeded Correction Order type in Other Orders."""
+    category = get_seeded_document_category("Other Orders")
+    document = Document(
+        document_id=str(uuid.uuid4()),
+        project_id=project_id,
+        document_type_id=get_seeded_document_type("Correction Order").id,
+        document_category_id=category.id,
+        document_label=label,
+        document_file_name="correction-order.pdf",
+        is_latest_amendment_added=True,
+        date_issued=datetime(year, 1, 1),
+        consultation_records_required=False,
+        is_active=True
+    )
+    db.session.add(document)
+    db.session.commit()
+    return document
+
+
 def factory_condition_model(document_id, project_id, is_approved=True):
     """Factory for Condition model."""
     condition = Condition(

@@ -21,7 +21,7 @@ from flask_restx import Namespace, Resource
 
 from marshmallow import ValidationError
 
-from condition_api.exceptions import ConditionNumberExistsError, \
+from condition_api.exceptions import ConditionHasCorrectionError, ConditionNumberExistsError, \
     ConditionNumberExistsInProjectError, ResourceNotFoundError
 from condition_api.models.condition import Condition as ConditionModel
 from condition_api.schemas.condition import ConditionSchema, \
@@ -175,6 +175,8 @@ class ConditionDetailResource(Resource):
                 "is_amendment": err.is_amendment
             }
             return response, HTTPStatus.PRECONDITION_FAILED
+        except ValueError as err:
+            return {"message": str(err)}, HTTPStatus.BAD_REQUEST
 
 
 @cors_preflight("GET, OPTIONS, PATCH, DELETE")
@@ -262,5 +264,7 @@ class ConditionResource(Resource):
                 raise ResourceNotFoundError("Condition data not found")
             ConditionService().delete_condition(condition_id)
             return 'Condition successfully removed', HTTPStatus.OK
+        except ConditionHasCorrectionError as err:
+            return {"message": str(err)}, HTTPStatus.CONFLICT
         except (KeyError, ValueError) as err:
             return {"message": str(err)}, HTTPStatus.BAD_REQUEST

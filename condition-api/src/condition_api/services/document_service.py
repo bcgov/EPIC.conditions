@@ -26,11 +26,24 @@ from condition_api.models.document_category import DocumentCategory
 from condition_api.models.document_type import DocumentType as DocumentTypeModel
 from condition_api.models.project import Project
 from condition_api.services.condition_approval_service import ConditionApprovalService
+from condition_api.services.correction_order_service import CorrectionOrderService
 from condition_api.utils.enums import DocumentType
+
+
+OTHER_ORDERS_CATEGORY_ID = 3
 
 
 class DocumentService:
     """Service for managing document-related operations."""
+
+    @staticmethod
+    def _latest_amendment_flag(document):
+        """Return the is_latest_amendment_added value to store; always None for a Correction Order."""
+        if document.get("document_type_id") == DocumentType.CorrectionOrder:
+            if document.get("document_category_id") != OTHER_ORDERS_CATEGORY_ID:
+                raise ValueError("A Correction Order must be in the Other Orders category.")
+            return None
+        return document.get("is_latest_amendment_added")
 
     @staticmethod
     def get_all_documents_by_category(project_id, category_id):
@@ -42,6 +55,7 @@ class DocumentService:
             Document.id.label('id'),
             Document.document_id.label('document_id'),
             Document.document_label.label('document_label'),
+            Document.document_type_id.label('document_type_id'),
             Document.is_latest_amendment_added,
             Document.created_date,
             extract('year', Document.date_issued).label('year_issued'),
@@ -97,8 +111,9 @@ class DocumentService:
         ).outerjoin(
             Condition,
             and_(
-                Condition.document_id == Document.document_id,
-                Condition.amended_document_id.is_(None)  # Ensure only original conditions
+                # A corrected condition counts under its Correction Order
+                Condition.listing_document_id == Document.document_id,
+                Condition.amended_document_id.is_(None)  # Amendments get their own rows below
             )
         ).filter(
             (Project.project_id == project_id)
@@ -110,6 +125,7 @@ class DocumentService:
             Document.id,
             Document.document_id,
             Document.document_label,
+            Document.document_type_id,
             Document.created_date,
             Document.date_issued
         ).all()
@@ -120,6 +136,11 @@ class DocumentService:
 
         # Combine original document with amendments in the result
         result = []
+        order_ids = [
+            document.document_id for document in documents
+            if document.document_type_id == DocumentType.CorrectionOrder
+        ]
+        corrects = CorrectionOrderService.get_corrects(order_ids)
 
         # Iterate over documents and fetch amendments
         for document in documents:
@@ -127,6 +148,7 @@ class DocumentService:
             amendments_query = db.session.query(
                 Amendment.amended_document_id.label('document_id'),
                 Amendment.amendment_name.label('document_label'),
+                Amendment.document_type_id.label('document_type_id'),
                 Amendment.created_date,
                 extract('year', Amendment.date_issued).label('year_issued'),
                 case(
@@ -156,6 +178,7 @@ class DocumentService:
             ).group_by(
                 Amendment.amended_document_id,
                 Amendment.amendment_name,
+                Amendment.document_type_id,
                 Amendment.created_date,
                 Amendment.date_issued
             ).all()
@@ -168,14 +191,18 @@ class DocumentService:
                 document_id=document.document_id
             ):
                 document_status = None
-            result.append({
+            main_document = {
                 'document_id': document.document_id,
                 'document_label': document.document_label,
+                'document_type_id': document.document_type_id,
                 'created_date': document.created_date,
                 'year_issued': document.year_issued,
                 'status': document_status,
                 'is_latest_amendment_added': document.is_latest_amendment_added
-            })
+            }
+            if document.document_id in corrects:
+                main_document['corrects'] = corrects[document.document_id]
+            result.append(main_document)
 
             # Append all amendments for the current document
             for amendment in amendments_query:
@@ -187,6 +214,7 @@ class DocumentService:
                 result.append({
                     'document_id': amendment.document_id,
                     'document_label': amendment.document_label,
+                    'document_type_id': amendment.document_type_id,
                     'created_date': amendment.created_date,
                     'year_issued': amendment.year_issued,
                     'status': amendment_status,
@@ -206,13 +234,18 @@ class DocumentService:
     @staticmethod
     def create_document(project_id, document):
         """Create new document."""
-        required_fields = ["document_label", "document_type_id", "is_latest_amendment_added"]
+        is_correction_order = document.get("document_type_id") == DocumentType.CorrectionOrder
+        required_fields = ["document_label", "document_type_id"]
+        if not is_correction_order:
+            required_fields.append("is_latest_amendment_added")
 
         # Check if any required field is missing
         if any(document.get(field) is None or document.get(field) == ""
                for field in required_fields) or project_id is None:
             raise ValueError("Missing required fields. All fields except 'document_link' \
                              must be provided and cannot be empty.")
+
+        is_latest_amendment_added = DocumentService._latest_amendment_flag(document)
 
         document_id = document.get("document_id")
         if not document_id:
@@ -231,7 +264,7 @@ class DocumentService:
             document_link=document.get("document_link"),
             document_type_id=document.get("document_type_id"),
             document_category_id=document.get("document_category_id"),
-            is_latest_amendment_added=document.get("is_latest_amendment_added"),
+            is_latest_amendment_added=is_latest_amendment_added,
             is_active=True
         )
         db.session.add(new_document)
@@ -256,12 +289,15 @@ class DocumentService:
         if not date_issued:
             date_issued = date.today()
 
+        CorrectionOrderService.check_type_change(existing_document, document.get("document_type_id"))
+        is_latest_amendment_added = DocumentService._latest_amendment_flag(document)
+
         existing_document.document_label = document.get("document_label")
         existing_document.document_link = document.get("document_link")
         existing_document.document_type_id = document.get("document_type_id")
         existing_document.document_category_id = document.get("document_category_id")
         existing_document.date_issued = date_issued
-        existing_document.is_latest_amendment_added = document.get("is_latest_amendment_added")
+        existing_document.is_latest_amendment_added = is_latest_amendment_added
         existing_document.is_active = document.get("is_active")
 
         db.session.commit()
@@ -274,10 +310,16 @@ class DocumentService:
             Document.id.label('document_record_id'),
             Document.document_id.label('document_id'),
             Document.document_label,
+            Document.document_type_id,
+            Document.document_category_id,
+            DocumentCategory.category_name.label('document_category'),
             Document.created_date
         ).outerjoin(
             Project,
             Project.project_id == Document.project_id
+        ).outerjoin(
+            DocumentCategory,
+            DocumentCategory.id == Document.document_category_id
         ).filter(
             Project.project_id == project_id,
             Document.is_active.is_(True)
@@ -287,6 +329,12 @@ class DocumentService:
             documents_query = documents_query.filter(
                 Document.document_category_id == int(document_category_id)
             )
+
+        is_order_picker = document_type is not None and int(document_type) == DocumentType.CorrectionOrder.value
+        if is_order_picker:
+            # By category, then date issued
+            documents_query = documents_query.order_by(
+                Document.document_category_id, Document.date_issued, Document.id)
 
         documents = documents_query.all()
 
@@ -298,30 +346,39 @@ class DocumentService:
 
         ref_created_date = DocumentService.get_reference_created_date(document_id) if document_id else None
         for document in documents:
+            if is_order_picker and document.document_id == document_id:
+                continue
             result.append({
                 "type": "document",
                 'document_record_id': document.document_record_id,
                 'document_id': document.document_id,
-                'document_label': document.document_label
+                'document_label': document.document_label,
+                'document_type_id': document.document_type_id,
+                'document_category_id': document.document_category_id,
+                'document_category': document.document_category
             })
 
-            if document_type is not None and int(document_type) == DocumentType.Amendment.value:
-                amendments = (
-                    db.session.query(Amendment)
-                    .filter(
-                        Amendment.document_id == document.document_record_id,
-                        Amendment.created_date < ref_created_date
-                    )
-                    .order_by(Amendment.date_issued)
-                    .all()
+            if document_type is not None and int(document_type) in (
+                DocumentType.Amendment.value, DocumentType.CorrectionOrder.value
+            ):
+                amendments_query = db.session.query(Amendment).filter(
+                    Amendment.document_id == document.document_record_id
                 )
+                if not is_order_picker:
+                    amendments_query = amendments_query.filter(Amendment.created_date < ref_created_date)
+                amendments = amendments_query.order_by(Amendment.date_issued, Amendment.id).all()
 
                 for amendment in amendments:
+                    if amendment.amended_document_id == document_id:
+                        continue
                     result.append({
                         "type": "amendment",
                         'document_record_id': amendment.id,
                         'document_id': amendment.amended_document_id,
-                        'document_label': amendment.amendment_name
+                        'document_label': amendment.amendment_name,
+                        'document_type_id': amendment.document_type_id,
+                        'document_category_id': document.document_category_id,
+                        'document_category': document.document_category
                     })
 
         return result
@@ -367,6 +424,7 @@ class DocumentService:
             .filter(Amendment.amended_document_id == document_id)
             .first()
         )
+        corrects = None
 
         if is_amendment_document:
             amendment_detail = (
@@ -407,7 +465,10 @@ class DocumentService:
                 # If no original document is found, return
                 return None
 
-        return {
+            if document.document_type_id == DocumentType.CorrectionOrder:
+                corrects = CorrectionOrderService.get_corrects([document_id])[document_id]
+
+        details = {
             "project_name": document.project_name,
             "document_category_id": document.document_category_id,
             "document_category": document.document_category,
@@ -425,6 +486,9 @@ class DocumentService:
             ),
             "year_issued": int(document.year_issued) if document.year_issued else None,
         }
+        if corrects is not None:
+            details["corrects"] = corrects
+        return details
 
     @staticmethod
     def update_document(document_id: str, document_label: str):

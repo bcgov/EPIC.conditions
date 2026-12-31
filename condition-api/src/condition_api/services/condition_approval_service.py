@@ -148,8 +148,8 @@ class ConditionApprovalService:
         Used to roll the "Data Entry Required" state up to the document, category, and
         project badges. Invalid placeholder conditions (no name and no number) are
         ignored, matching how the document/project approval status is computed.
-        `document_id` targets an original document's conditions; `amended_document_id`
-        targets an amendment's conditions.
+        `document_id` targets the conditions listed under a main document or Correction
+        Order; `amended_document_id` targets an amendment's conditions.
         """
         valid = not_(
             and_(Condition.condition_name.is_(None), Condition.condition_number.is_(None))
@@ -159,7 +159,7 @@ class ConditionApprovalService:
             query = query.filter(Condition.amended_document_id == amended_document_id)
         else:
             query = query.filter(
-                Condition.document_id == document_id,
+                Condition.listing_document_id == document_id,
                 Condition.amended_document_id.is_(None),
             )
         condition_ids = [row.id for row in query.all()]

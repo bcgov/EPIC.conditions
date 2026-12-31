@@ -12,6 +12,7 @@ import LoadingButton from "../Shared/Buttons/LoadingButton";
 import { CreateDocumentModal } from "../Projects/CreateDocumentModal";
 import { ProjectModel } from "@/models/Project";
 import { useHasAllowedRoles, KeycloakRoles } from "@/hooks/useAuthorization";
+import { DocumentCategory } from "@/utils/enums";
 
 export const CardInnerBox = styled(Box)({
   display: "flex",
@@ -128,6 +129,7 @@ export const Documents = ({ projectName, projectId, categoryId, documentLabel, d
                     <DocumentTable
                       projectId={projectId}
                       documents={documents || []}
+                      showCorrects={String(categoryId) === DocumentCategory.OtherOrders}
                     />
                 </CardInnerBox>
             </Box>

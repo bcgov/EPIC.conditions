@@ -2,7 +2,8 @@ export enum DocumentTypes {
     Certificate = 1,
     ExemptionOrder = 2,
     Amendment = 3,
-    OtherOrder = 4
+    OtherOrder = 4,
+    CorrectionOrder = 5
 }
 
 export enum DocumentCategory {

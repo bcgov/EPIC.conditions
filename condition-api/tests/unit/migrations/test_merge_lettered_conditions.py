@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
+from condition_api.models.condition import Condition
 from condition_api.services.condition_service import ConditionService
 from condition_api.services.document_service import DocumentService
 from condition_api.services.project_service import ProjectService
@@ -723,9 +724,9 @@ def test_old_number_is_free_again(mig, seeded):
     conn, _ = seeded
     mig.apply_merge(conn, DOC)
     probe = ConditionService._check_duplicate_condition_number  # pylint: disable=protected-access
-    probe(type("C", (), {"document_id": DOC, "amended_document_id": None})(), -1, "162")
+    probe(Condition(document_id=DOC), -1, "162")
     with pytest.raises(Exception, match="already exists"):
-        probe(type("C", (), {"document_id": DOC, "amended_document_id": None})(), -1, "O")
+        probe(Condition(document_id=DOC), -1, "O")
 
 
 def test_old_number_does_not_conflict_in_project(mig, seeded):
@@ -733,7 +734,7 @@ def test_old_number_does_not_conflict_in_project(mig, seeded):
     conn, _ = seeded
     mig.apply_merge(conn, DOC)
     probe = ConditionService._check_condition_conflict_in_project  # pylint: disable=protected-access
-    new = type("C", (), {"project_id": "proj-merge-test", "amended_document_id": None})()
+    new = Condition(project_id="proj-merge-test")
     probe(new, "162")
     with pytest.raises(Exception, match="already exists"):
         probe(new, "O")

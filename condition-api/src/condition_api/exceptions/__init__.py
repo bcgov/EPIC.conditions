@@ -87,6 +87,10 @@ class ConditionNumberExistsError(ValueError):
     """Raised when the condition number already exists in the document."""
 
 
+class ConditionHasCorrectionError(ValueError):
+    """Raised when deleting a condition that a Correction Order has corrected."""
+
+
 class ConditionNumberExistsInProjectError(ValueError):
     """Raised when the condition number already exists in the project."""
 

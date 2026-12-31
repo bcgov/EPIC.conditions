@@ -118,7 +118,7 @@ class ProjectService:
             # Check if the document has any conditions
             condition_count = (
                 db.session.query(func.count(Condition.id))  # pylint: disable=not-callable
-                .filter(Condition.document_id == document_id, Condition.amended_document_id.is_(None))
+                .filter(Condition.listing_document_id == document_id, Condition.amended_document_id.is_(None))
                 .filter(
                     not_(
                         and_(
@@ -158,7 +158,8 @@ class ProjectService:
                     return None
 
         # An amended condition counts where its amendment is filed; its own document_id
-        # is the source condition's, which can be in another category.
+        # is the source condition's, which can be in another category. A corrected condition
+        # likewise counts in its Correction Order's category.
         conditions = (
             db.session.query(
                 Condition.id,
@@ -175,7 +176,7 @@ class ProjectService:
                     Document.id == Amendment.document_id,
                     and_(
                         Condition.amended_document_id.is_(None),
-                        Document.document_id == Condition.document_id
+                        Document.document_id == Condition.listing_document_id
                     )
                 )
             )

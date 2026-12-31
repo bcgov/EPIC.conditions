@@ -28,10 +28,12 @@ import {
     projectId,
     documents,
     headless,
+    showCorrects,
   }: {
     projectId: string,
     documents: Array<AllDocumentModel>;
     headless?: boolean;
+    showCorrects?: boolean;
   }) {
     const grouped = groupDocuments(documents);
 
@@ -48,13 +50,18 @@ import {
               }}
             >
               <TableRow>
-                <StyledTableHeadCell align="left" sx={{ width: '50%' }}>
+                <StyledTableHeadCell align="left" sx={{ width: showCorrects ? '38%' : '50%' }}>
                   Document Name
                 </StyledTableHeadCell>
-                <StyledTableHeadCell align="right" sx={{ width: '25%' }}>
+                {showCorrects && (
+                  <StyledTableHeadCell align="left" sx={{ width: '30%' }}>
+                    Corrects
+                  </StyledTableHeadCell>
+                )}
+                <StyledTableHeadCell align="right" sx={{ width: showCorrects ? '12%' : '25%' }}>
                   Year Issued
                 </StyledTableHeadCell>
-                <StyledTableHeadCell align="right" sx={{ width: '25%' }}>
+                <StyledTableHeadCell align="right" sx={{ width: showCorrects ? '20%' : '25%' }}>
                   Status
                 </StyledTableHeadCell>
               </TableRow>
@@ -67,6 +74,7 @@ import {
                 key={cert.document_id}
                 document={cert}
                 amendments={amendments}
+                showCorrects={showCorrects}
               />
             ))}
           </TableBody>

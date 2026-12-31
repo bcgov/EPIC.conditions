@@ -189,14 +189,15 @@ const fetchDocumentsByProject = (projectId?: string, documentId?: string, docume
     return Promise.reject(new Error("Project ID is required"));
   }
 
-  return submitRequest<DocumentModel>({
+  // The API answers {} when no documents match.
+  return submitRequest<DocumentModel[] | Record<string, never>>({
     url: `/documents/project/${projectId}`,
     params: {
       documentId,
       documentType,
       ...(categoryId != null ? { documentCategoryId: categoryId } : {}),
     },
-  });
+  }).then((data) => (Array.isArray(data) ? data : []));
 
 };
 
@@ -218,6 +219,8 @@ export const useGetDocumentsByProject = (
     queryFn: () => fetchDocumentsByProject(projectId, documentId, documentType, categoryId),
     enabled: Boolean(projectId && shouldLoad),
     ...defaultUseQueryOptions,
+    // Show documents added since the last picker closed.
+    refetchOnMount: true,
   });
 };
 
@@ -236,6 +239,8 @@ export const useGetDocumentDetails = (documentId?: string) => {
     queryFn: () => fetchDocumentDetails(documentId),
     enabled: Boolean(documentId),
     ...defaultUseQueryOptions,
+    // The corrects links can change while the page is closed.
+    refetchOnMount: true,
   });
 };
 
@@ -262,7 +267,8 @@ export const useUpdateDocument = (
     },
     onSuccess: (updatedDocument) => {
       notify.success("Document name updated successfully!");
-      queryClient.invalidateQueries({ queryKey: [QUERY_KEY.DOCUMENTDETAIL, documentId] });
+      // All details: corrects links show this label too.
+      queryClient.invalidateQueries({ queryKey: [QUERY_KEY.DOCUMENTDETAIL] });
       queryClient.removeQueries({ queryKey: [QUERY_KEY.PROJECTDOCUMENT] });
       queryClient.removeQueries({ queryKey: [QUERY_KEY.DOCUMENT] });
 

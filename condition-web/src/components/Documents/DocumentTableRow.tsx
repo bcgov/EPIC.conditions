@@ -4,17 +4,19 @@ import { BCDesignTokens } from "epic.theme";
 import DocumentStatusChip from "../Projects/DocumentStatusChip";
 import { AllDocumentModel, DocumentStatus } from "@/models/Document";
 import { useNavigate } from "@tanstack/react-router";
+import { CorrectsLinks } from "./CorrectsLinks";
 
 interface DocumentRowProps {
   projectId: string;
   document: AllDocumentModel;
   amendments?: AllDocumentModel[];
   isAmendment?: boolean;
+  showCorrects?: boolean;
 }
 
 const border = `1px solid ${BCDesignTokens.surfaceColorBorderDefault}`;
 
-function DocumentRow({ projectId, document, isAmendment }: { projectId: string; document: AllDocumentModel; isAmendment?: boolean }) {
+function DocumentRow({ projectId, document, isAmendment, showCorrects }: Omit<DocumentRowProps, "amendments">) {
   const navigate = useNavigate();
   const handleOnDocumentClick = () => {
     if (projectId) {
@@ -41,7 +43,6 @@ function DocumentRow({ projectId, document, isAmendment }: { projectId: string; 
           pb: BCDesignTokens.layoutPaddingSmall,
           px: BCDesignTokens.layoutPaddingXsmall,
           paddingLeft: isAmendment ? 6 : BCDesignTokens.layoutPaddingXsmall,
-          width: '50%',
         }}
       >
         <Link
@@ -65,6 +66,19 @@ function DocumentRow({ projectId, document, isAmendment }: { projectId: string; 
           <ArrowForwardIos fontSize="small" />
         </Link>
       </TableCell>
+      {showCorrects && (
+        <TableCell
+          align="left"
+          sx={{
+            borderBottom: border,
+            pt: BCDesignTokens.layoutPaddingXsmall,
+            pb: BCDesignTokens.layoutPaddingSmall,
+            px: BCDesignTokens.layoutPaddingXsmall,
+          }}
+        >
+          <CorrectsLinks projectId={projectId} corrects={document.corrects} onePerLine />
+        </TableCell>
+      )}
       <TableCell
         align="right"
         sx={{
@@ -72,7 +86,6 @@ function DocumentRow({ projectId, document, isAmendment }: { projectId: string; 
           pt: BCDesignTokens.layoutPaddingXsmall,
           pb: BCDesignTokens.layoutPaddingSmall,
           px: BCDesignTokens.layoutPaddingXsmall,
-          width: '25%',
         }}
       >
         {document.year_issued ?? "--"}
@@ -84,7 +97,6 @@ function DocumentRow({ projectId, document, isAmendment }: { projectId: string; 
           pt: BCDesignTokens.layoutPaddingXsmall,
           pb: BCDesignTokens.layoutPaddingSmall,
           px: BCDesignTokens.layoutPaddingXsmall,
-          width: '25%',
         }}
       >
         <DocumentStatusChip status={document.status === null ? "nodata" : String(document.status) as DocumentStatus} />
@@ -93,16 +105,17 @@ function DocumentRow({ projectId, document, isAmendment }: { projectId: string; 
   );
 }
 
-export default function DocumentTableRow({ projectId, document, amendments }: DocumentRowProps) {
+export default function DocumentTableRow({ projectId, document, amendments, showCorrects }: DocumentRowProps) {
   return (
     <>
-      <DocumentRow projectId={projectId} document={document} />
+      <DocumentRow projectId={projectId} document={document} showCorrects={showCorrects} />
       {amendments?.map((amendment) => (
         <DocumentRow
           key={amendment.document_id}
           projectId={projectId}
           document={amendment}
           isAmendment
+          showCorrects={showCorrects}
         />
       ))}
     </>

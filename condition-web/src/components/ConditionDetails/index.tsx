@@ -20,6 +20,7 @@ type ConditionsParam = {
   initialCondition?: ProjectDocumentConditionDetailModel;
   projectId: string;
   documentId: string;
+  documentTypeId?: number;
   conditionId: number;
 };
 
@@ -27,6 +28,7 @@ export const ConditionDetails = ({
   initialCondition,
   projectId,
   documentId,
+  documentTypeId,
   conditionId
 }: ConditionsParam) => {
 
@@ -78,6 +80,7 @@ export const ConditionDetails = ({
           conditionId={conditionId}
           projectName={initialCondition?.project_name || ""}
           documentLabel={initialCondition?.document_label || ""} 
+          documentTypeId={documentTypeId}
           condition={condition}
           setCondition={setCondition}
         />

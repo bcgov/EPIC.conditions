@@ -61,5 +61,5 @@ class AmendmentsResource(Resource):
 
             # Call dump on the schema instance
             return AmendmentSchema().dump(created_amendment), HTTPStatus.OK
-        except ValidationError as err:
+        except (ValidationError, ValueError) as err:
             return {"message": str(err)}, HTTPStatus.BAD_REQUEST

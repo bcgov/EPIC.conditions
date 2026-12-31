@@ -1,11 +1,17 @@
 import { ConditionModel } from "./Condition";
 
+export interface CorrectedDocumentModel {
+  document_id: string;
+  document_label: string;
+}
+
 export interface DocumentModel {
   document_record_id: string;
   document_id: string;
   document_label: string;
   document_category_id: number;
   document_category: string;
+  document_type_id?: number;
   document_file_name: string;
   project_id: string;
   document_types: string[];
@@ -45,6 +51,8 @@ export interface AllDocumentModel {
   status: boolean;
   is_latest_amendment_added?: boolean | null;
   parent_document_id?: string;
+  document_type_id?: number;
+  corrects?: CorrectedDocumentModel[];
 }
 
 export interface ProjectDocumentAllAmendmentsModel {
@@ -83,6 +91,7 @@ export interface DocumentDetailsModel {
   document_label: string;
   document_type_id: number;
   year_issued: number | null;
+  corrects?: CorrectedDocumentModel[];
 }
 
 export interface DocumentLabelModel {

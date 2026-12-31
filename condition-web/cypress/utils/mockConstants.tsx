@@ -110,6 +110,16 @@ export const mockDocumentTypes = [
   { id: 4, document_type: "Other Order", categories: [{ id: 3, category_name: "Other Orders" }] },
 ];
 
+// Document types as the API serves them.
+export const mockDocumentTypesWithCorrectionOrder = [
+  ...mockDocumentTypes.map((type) =>
+    type.document_type === "Amendment"
+      ? { ...type, categories: [...type.categories, { id: 3, category_name: "Other Orders" }] }
+      : type
+  ),
+  { id: 5, document_type: "Correction Order", categories: [{ id: 3, category_name: "Other Orders" }] },
+];
+
 export const mockCategoryData = {
   document_category: "Certificate and Amendments",
   documents: [

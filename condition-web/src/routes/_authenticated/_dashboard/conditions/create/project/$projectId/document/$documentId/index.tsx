@@ -33,10 +33,11 @@ function CreateConditionRoute() {
     return () => clearInitialCondition();
   }, [clearInitialCondition]);
 
+  // isLoadingError: a failed background refetch keeps the page.
   const {
     data: documentDetails,
     isPending: isDocumentDetailsLoading,
-    isError: isDocumentDetailsError
+    isLoadingError: isDocumentDetailsError
   } = useGetDocumentDetails(documentId);
 
   const META_PROJECT_TITLE = `Project Name`;

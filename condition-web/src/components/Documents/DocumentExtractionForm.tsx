@@ -32,6 +32,7 @@ import { useGetDocumentLabels, useGetDocumentsByProject, useSearchEaoDocuments }
 import { S3_FOLDER, useUploadDocument } from "@/hooks/api/useObjectStorage";
 import { useCreateExtractionRequest } from "@/hooks/api/useExtractionRequests";
 import { notify } from "@/components/Shared/Snackbar/snackbarStore";
+import { DocumentTypes } from "@/utils/enums";
 import { KeycloakRoles, useHasAllowedRoles } from "@/hooks/useAuthorization";
 
 type DocumentExtractionFormProps = {
@@ -180,7 +181,7 @@ export const DocumentExtractionForm = ({
                     Fill in the document details and upload a file to extract document conditions automatically.
                 </Typography>
                 <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
-                    <strong>Note:</strong> Amendments must be added manually.
+                    <strong>Note:</strong> Amendments and Correction Orders must be added manually.
                 </Typography>
             </Box>
         <Box padding={"24px"}>
@@ -223,6 +224,7 @@ export const DocumentExtractionForm = ({
                         <Autocomplete
                             options={documentType.filter((t) => {
                                 if (!/certificate|order/i.test(t.document_type)) return false;
+                                if (t.id === DocumentTypes.CorrectionOrder) return false;
                                 if (t.document_type === DocumentType.Certificate) return !hasExemptionOrder;
                                 if (t.document_type === DocumentType.ExemptionOrder) return !hasCertificate;
                                 return true;

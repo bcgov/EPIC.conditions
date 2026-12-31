@@ -29,6 +29,10 @@ class AmendmentService:
     @staticmethod
     def create_amendment(document_id, amendment):
         """Create a new amendment document"""
+        parent = Document.get_by_id(document_id)
+        if parent and parent.document_type_id == DocumentType.CorrectionOrder:
+            raise ValueError("A Correction Order can't be amended.")
+
         amended_document_id = amendment.get("amended_document_id")
         is_latest_amendment_added = amendment.get("is_latest_amendment_added")
         if not amended_document_id:
@@ -68,9 +72,15 @@ class AmendmentService:
 
     @staticmethod
     def get_amendment_names_for_project(project_id: str) -> list[str]:
-        """Return sorted unique amendment names for a given project."""
+        """Return sorted unique names of a project's amendments and active Correction Orders."""
         amendments = AmendmentService.get_amendments_for_project(project_id)
-        return sorted({a.amendment_name for a in amendments if a.amendment_name})
+        correction_orders = db.session.query(Document.document_label).filter(
+            Document.project_id == project_id,
+            Document.document_type_id == DocumentType.CorrectionOrder,
+            Document.is_active.is_(True),
+        )
+        names = {a.amendment_name for a in amendments} | {order.document_label for order in correction_orders}
+        return sorted(name for name in names if name)
 
     @staticmethod
     def _update_document(document_id, is_latest_amendment_added):

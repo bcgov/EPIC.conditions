@@ -63,6 +63,8 @@ class DocumentsResource(Resource):
 
             # Call dump on the schema instance
             return DocumentSchema().dump(created_document), HTTPStatus.OK
+        except ValueError as err:
+            return {"message": str(err)}, HTTPStatus.BAD_REQUEST
         except ValidationError as err:
             return {"message": str(err)}, HTTPStatus.BAD_REQUEST
 
