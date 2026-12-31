@@ -22,6 +22,8 @@ from condition_api.services.condition_approval_service import (
     ConditionApprovalService,
 )
 from condition_api.services.condition_service import ConditionService
+from condition_api.services.document_service import DocumentService
+from condition_api.services.project_service import ProjectService
 from condition_api.utils.enums import ConditionType
 from tests.utilities.factory_utils import (
     factory_amendment_model,
@@ -371,3 +373,62 @@ def test_amended_condition_without_attributes_can_be_confirmed(session, amend_se
 
     new_condition = session.get(Condition, new_id)
     assert ConditionApprovalService.compute_condition_status(new_condition) == STATUS_CONFIRMED
+
+
+def _project_page_statuses(project):
+    """Return {category name: status} as shown on the project page."""
+    page = next(p for p in ProjectService.get_all_projects() if p["project_id"] == project.project_id)
+    return {row["document_category"]: row["status"] for row in page["documents"]}
+
+
+def _category_page_statuses(project, category_name):
+    """Return the status of each document listed on a category's own page."""
+    category_id = get_seeded_document_category(category_name).id
+    page = DocumentService.get_all_documents_by_category(project.project_id, category_id)
+    return [row["status"] for row in page["documents"]]
+
+
+@pytest.mark.parametrize("filed_under, source, filed_category, source_category", [
+    ("other_order", "cert_5", "Other Orders", "Certificate and Amendments"),
+    ("certificate", "other_5", "Certificate and Amendments", "Other Orders"),
+])
+def test_amended_condition_counts_toward_category_amendment_is_filed_under(
+        session, amend_setup, filed_under, source, filed_category, source_category):
+    """An amended condition affects its amendment's category, not its source's."""
+    s = amend_setup
+    # An amendment with no conditions would read as Data Entry Required.
+    _confirm_information_and_requirements(_amend(s["project"], s["amendment"], s["cert_5"]))
+    amendment = factory_amendment_model(s[filed_under])
+    new_id = _amend(s["project"], amendment, s[source])
+
+    assert _project_page_statuses(s["project"]) == {filed_category: 0, source_category: 1}
+    assert 0 in _category_page_statuses(s["project"], filed_category)
+    assert set(_category_page_statuses(s["project"], source_category)) == {1}
+
+    _confirm_information_and_requirements(new_id)
+    assert _project_page_statuses(s["project"]) == {filed_category: 1, source_category: 1}
+
+
+def test_amended_condition_data_entry_counts_toward_category_amendment_is_filed_under(session, amend_setup):
+    """Data Entry Required follows the amendment's category too."""
+    s = amend_setup
+    _confirm_information_and_requirements(_amend(s["project"], s["amendment"], s["cert_5"]))
+    amendment = factory_amendment_model(s["other_order"])
+    new_condition = session.get(Condition, _amend(s["project"], amendment, s["cert_5"]))
+    new_condition.requires_management_plan = True
+    factory_management_plan_model(new_condition.id)
+
+    assert _project_page_statuses(s["project"]) == {"Other Orders": None, "Certificate and Amendments": 1}
+
+
+def test_inactive_document_does_not_hold_back_project_page_status(session, amend_setup):
+    """The project page skips inactive documents, as the category page does."""
+    s = amend_setup
+    _confirm_information_and_requirements(_amend(s["project"], s["amendment"], s["cert_5"]))
+    inactive = _document(s["project"], "Certificate", "Other Orders", "Inactive Order", 2019)
+    inactive.is_active = False
+    _condition(session, inactive, 9, "Unconfirmed condition").is_approved = False
+    session.commit()
+
+    assert _project_page_statuses(s["project"])["Other Orders"] == 1
+    assert _category_page_statuses(s["project"], "Other Orders") == [1]
