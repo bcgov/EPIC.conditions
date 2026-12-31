@@ -194,16 +194,9 @@ const ManagementPlanAccordion: React.FC<Props> = ({
   };
 
   const {
-    mutateAsync: updatePlanName,
+    mutateAsync: patchPlan,
     isPending: isUpdating,
-  } = usePatchManagementPlan(attributes.id, condition.condition_id, {
-    onSuccess: () => {
-      notify.success("Management plan name updated successfully");
-    },
-    onError: () => {
-      notify.error("Failed to update management plan name");
-    },
-  });
+  } = usePatchManagementPlan(attributes.id, condition.condition_id);
 
   useEffect(() => {
     if (!attributes?.attributes) {
@@ -293,11 +286,13 @@ const ManagementPlanAccordion: React.FC<Props> = ({
 
   const handleUpdatePlan = async (
     updates: Partial<{ name: string; is_approved: boolean }>,
+    messages: { success: string; failure: string },
     afterSuccess?: () => void
   ) => {
     try {
-      await updatePlanName(updates);
-  
+      await patchPlan(updates);
+      notify.success(messages.success);
+
       // Locally update the condition state
       setCondition((prev) => {
         const updatedPlans = prev.condition_attributes?.management_plans?.map((plan) =>
@@ -318,7 +313,7 @@ const ManagementPlanAccordion: React.FC<Props> = ({
   
       afterSuccess?.();
     } catch (err) {
-      notify.error("Failed to update management plan.");
+      notify.error(messages.failure);
     }
   };  
 
@@ -333,7 +328,14 @@ const ManagementPlanAccordion: React.FC<Props> = ({
   
     setPlanNameError(false);
     setConditionAttributeError(false);
-    handleUpdatePlan({ name: trimmedName }, () => setEditMode(false));
+    handleUpdatePlan(
+      { name: trimmedName },
+      {
+        success: "Management plan name updated successfully",
+        failure: "Failed to update management plan name",
+      },
+      () => setEditMode(false)
+    );
     setIsEditingPlanName(false);
   };
 
@@ -409,7 +411,18 @@ const ManagementPlanAccordion: React.FC<Props> = ({
     // every required package type whenever a plan's approval changes; the
     // CONDITIONSDETAIL invalidation inside usePatchManagementPlan refreshes it
     // here, so no local recompute is needed.
-    await handleUpdatePlan({ is_approved: !currentApproval });
+    await handleUpdatePlan(
+      { is_approved: !currentApproval },
+      currentApproval
+        ? {
+            success: "Management plan confirmation removed",
+            failure: "Failed to remove management plan confirmation",
+          }
+        : {
+            success: "Management plan confirmed",
+            failure: "Failed to confirm management plan",
+          }
+    );
   };
 
   const handleSave = async (updatedAttribute: IndependentAttributeModel) => {

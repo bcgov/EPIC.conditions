@@ -1,65 +1,67 @@
-import { mount } from "cypress/react18";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { AuthContext } from "react-oidc-context";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
-import { ThemeProvider } from "@mui/material/styles";
-import { theme } from "../../../src/styles/theme";
+import { useState } from "react";
 import IEMTermsAccordion from "../../../src/components/ConditionDetails/ConditionAttribute/IEMTerms/IEMTermsAccordion";
-import { createDefaultCondition } from "../../../src/models/Condition";
-import { mockAuth } from "../../utils/testUtils";
+import { ConditionModel, createDefaultCondition } from "../../../src/models/Condition";
+import {
+  completeAttributes,
+  mountAccordionInRouter,
+  recordMessages,
+} from "../../utils/accordionTestUtils";
+import { setupTokenStorage } from "../../utils/testUtils";
 
 describe("IEMTermsAccordion", () => {
-  const terms = {
-    id: "12",
-    name: "IEM Terms of Engagement 1",
-    is_approved: false,
-    attributes: [],
-  };
+  let recorder: ReturnType<typeof recordMessages>;
 
-  const mountAccordion = () => {
+  const mountAccordion = (isApproved = false) => {
     const onDelete = cy.stub().as("onDelete");
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-
-    // The accordion's hooks read route params, so it has to render inside a router.
-    const rootRoute = createRootRoute({
-      component: () => (
+    const Harness = () => {
+      const [condition, setCondition] = useState<ConditionModel>({
+        ...createDefaultCondition(),
+        condition_id: 999,
+        condition_attributes: {
+          independent_attributes: [],
+          management_plans: [],
+          iem_terms: [
+            { id: "12", name: "IEM Terms 1", is_approved: isApproved, attributes: completeAttributes },
+          ],
+        },
+      });
+      const terms = condition.condition_attributes!.iem_terms[0];
+      return (
         <IEMTermsAccordion
           attributes={terms}
           title={terms.name}
-          condition={{ ...createDefaultCondition(), condition_id: 999 }}
-          setCondition={() => {}}
+          condition={condition}
+          setCondition={setCondition}
           onDelete={onDelete}
         />
-      ),
-    });
-    const router = createRouter({
-      routeTree: rootRoute,
-      history: createMemoryHistory({ initialEntries: ["/"] }),
-    });
+      );
+    };
+    mountAccordionInRouter(Harness);
+  };
 
-    mount(
-      <ThemeProvider theme={theme}>
-        <QueryClientProvider client={queryClient}>
-          <AuthContext.Provider value={mockAuth}>
-            {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
-            <RouterProvider router={router as any} />
-          </AuthContext.Provider>
-        </QueryClientProvider>
-      </ThemeProvider>
-    );
+  const patchReplies = (statusCode: number) =>
+    cy.intercept("PATCH", "**/iemterms/12", { statusCode, body: {} }).as("patchTerms");
+
+  const expand = () => cy.contains("IEM Terms 1").click();
+
+  const rename = () => {
+    cy.contains("button", "Edit").click();
+    cy.get(".MuiAccordionSummary-root input").clear().type("Renamed Terms");
+    cy.contains("button", "Save").click();
+  };
+
+  const expectOnlyMessage = (message: string) => {
+    cy.wrap(recorder).its("messages").should("deep.equal", [message]);
   };
 
   beforeEach(() => {
     cy.viewport(1280, 800);
+    setupTokenStorage();
     cy.intercept("GET", "**/attributekeys/condition/999*", { body: [] });
+    recorder = recordMessages();
   });
+
+  afterEach(() => recorder.stop());
 
   it("refers to IEM Terms of Engagement in the delete dialog", () => {
     mountAccordion();
@@ -74,5 +76,74 @@ describe("IEMTermsAccordion", () => {
     });
 
     cy.get("@onDelete").should("have.been.calledOnceWith", "12");
+  });
+
+  it("says the terms were confirmed", () => {
+    patchReplies(200);
+    mountAccordion();
+    expand();
+
+    cy.contains("button", /^Confirm IEM ToE Attributes/).click();
+
+    cy.wait("@patchTerms").its("request.body").should("deep.equal", { is_approved: true });
+    cy.contains("button", "Un-confirm IEM ToE Attributes").should("be.visible");
+    expectOnlyMessage("success: IEM Terms of Engagement confirmed");
+  });
+
+  it("says the confirmation was removed", () => {
+    patchReplies(200);
+    mountAccordion(true);
+    expand();
+
+    cy.contains("button", "Un-confirm IEM ToE Attributes").click();
+
+    cy.wait("@patchTerms").its("request.body").should("deep.equal", { is_approved: false });
+    cy.contains("button", /^Confirm IEM ToE Attributes/).should("be.visible");
+    expectOnlyMessage("success: IEM Terms of Engagement confirmation removed");
+  });
+
+  it("says the name was updated", () => {
+    patchReplies(200);
+    mountAccordion();
+    expand();
+
+    rename();
+
+    cy.wait("@patchTerms").its("request.body").should("deep.equal", { name: "Renamed Terms" });
+    cy.contains("Renamed Terms").should("be.visible");
+    expectOnlyMessage("success: IEM Terms of Engagement name updated successfully");
+  });
+
+  it("shows one error when confirming fails", () => {
+    patchReplies(500);
+    mountAccordion();
+    expand();
+
+    cy.contains("button", /^Confirm IEM ToE Attributes/).click();
+
+    cy.wait("@patchTerms");
+    expectOnlyMessage("error: Failed to confirm IEM Terms of Engagement");
+  });
+
+  it("shows one error when removing the confirmation fails", () => {
+    patchReplies(500);
+    mountAccordion(true);
+    expand();
+
+    cy.contains("button", "Un-confirm IEM ToE Attributes").click();
+
+    cy.wait("@patchTerms");
+    expectOnlyMessage("error: Failed to remove IEM Terms of Engagement confirmation");
+  });
+
+  it("shows one error when renaming fails", () => {
+    patchReplies(500);
+    mountAccordion();
+    expand();
+
+    rename();
+
+    cy.wait("@patchTerms");
+    expectOnlyMessage("error: Failed to update IEM Terms of Engagement name");
   });
 });
